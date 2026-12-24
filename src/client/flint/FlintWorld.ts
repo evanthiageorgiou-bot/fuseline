@@ -9,9 +9,8 @@ import type { Display, DisplayStats, Scenery, World } from '../render/Display';
 import { SUN } from '../render/LightBaker';
 import { viewAmbient } from '../viewmodel/WeaponModels';
 import { Flint, pixels, shown } from './Flint';
-import { FACE, flintStamp, PROP, readMap, readThin, unpack } from './FlintMap';
+import { FACE, fetched, flintStamp, FLINT_FILES, PROP, readMap, readThin, shapeKey } from './FlintMap';
 
-const BASE = 'assets/flint/';
 /** Side of the pictures on walls and on models. Small ones stay in the processor's cache, which is most of the speed. */
 const WALL_SIZE = 256;
 export const MODEL_SIZE = 256;
@@ -19,18 +18,6 @@ export const MODEL_SIZE = 256;
 const SKY = { up: [0.62, 0.68, 0.76], down: [0.3, 0.27, 0.23] };
 /** Heights the picture is drawn at. The page stretches it to fill the window. */
 const HEIGHTS = [216, 252, 288, 324, 360, 432, 504, 576, 648, 720, 864, 1080];
-
-/** Names a geometry by its size and a sample of its corners, so the thinned version made for it can be found again. */
-export const shapeKey = (g: BufferGeometry): number => {
-  const pos = g.getAttribute('position');
-  let h = 0x811c9dc5;
-  const add = (v: number): void => void (h = Math.imul(h ^ (v & 0xffff), 0x01000193) >>> 0);
-  add(pos.count);
-  add(g.index?.count ?? 0);
-  const step = Math.max(1, Math.floor(pos.count / 40));
-  for (let i = 0; i < pos.count; i += step) for (let k = 0; k < 3; k++) add(Math.round(pos.getComponent(i, k) * 1000));
-  return h;
-};
 
 interface Model {
   verts: number;
@@ -468,13 +455,9 @@ class FlintDisplay implements Display {
   }
 }
 
-const fetched = async (name: string): Promise<ArrayBuffer | null> => {
-  const res = await fetch(BASE + name).catch(() => null);
-  return res?.ok ? unpack(await res.arrayBuffer()) : null;
-};
 const picture = async (name: string): Promise<HTMLImageElement> => {
   const i = new Image();
-  i.src = BASE + name;
+  i.src = FLINT_FILES + name;
   await i.decode();
   return i;
 };

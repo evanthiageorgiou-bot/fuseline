@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Mesh, MeshStandardNodeMaterial, type Texture } from 'three/webgpu';
 import { attribute, mix, positionWorld, smoothstep, step, texture } from 'three/tsl';
+import { setPaint } from './Paint';
 import { hash2, v3, type Vec3 } from '../../shared/math';
 import { pointInBlock, type MapDef } from '../../shared/map/schema';
 import type { MeshBuilder, Tint } from './MapMesh';
@@ -151,6 +152,7 @@ export const buildGrounding = (map: MapDef, noise: Texture): Mesh => {
   geo.setAttribute('stain', new BufferAttribute(new Float32Array(g.col), 4));
   const m = new MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   m.name = 'grounding';
+  setPaint(m, { noise, needs: ['STAIN'] });
   const stain = attribute('stain', 'vec4');
   const n = texture(noise, positionWorld.xz.add(positionWorld.y).mul(2.3)).b;
   m.colorNode = stain.rgb;

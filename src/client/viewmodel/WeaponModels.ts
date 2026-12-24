@@ -3,6 +3,7 @@ import { attribute, float, normalView, positionGeometry, positionViewDirection, 
 import { WeaponId, WEAPONS } from '../../shared/config/weapons';
 import type { AssetLoader, ModelAsset } from '../assets/AssetLoader';
 import { fbm } from '../render/noise';
+import { setPaint } from '../render/Paint';
 import { FINISH as F, PartBuilder } from './PartBuilder';
 
 /** Shared ambient-occlusion factor for everything attached to the camera. */
@@ -24,9 +25,11 @@ const grainTexture = (): DataTexture => {
 const makeMaterial = (view: boolean): MeshStandardNodeMaterial => {
   const m = new MeshStandardNodeMaterial({ vertexColors: true });
   const pbr = attribute('pbr', 'vec2');
+  const grain = view ? grainTexture() : null;
   // Fine surface breakup so flat-coloured parts do not look like plastic toys.
-  m.roughnessNode = view ? pbr.x.add(texture(grainTexture(), positionGeometry.zy.mul(9).add(positionGeometry.x.mul(5))).r.sub(0.5).mul(0.3)).clamp(0.08, 1) : pbr.x;
+  m.roughnessNode = grain ? pbr.x.add(texture(grain, positionGeometry.zy.mul(9).add(positionGeometry.x.mul(5))).r.sub(0.5).mul(0.3)).clamp(0.08, 1) : pbr.x;
   m.metalnessNode = pbr.y;
+  setPaint(m, view ? { noise: grain, needs: ['GRAIN', 'HELD'] } : { open: 0.85 });
   m.aoNode = view ? viewAmbient : float(0.85);
   return m;
 };
@@ -53,6 +56,7 @@ export const toViewMaterial = (src: Material, finish: ViewFinish = 'plain'): Mes
       if (s.metalnessMap) m.metalnessNode = texture(s.metalnessMap).b.mul(grip ? 0.35 : 0.9);
       if (!grip) m.emissiveNode = vec3(0.5, 0.58, 0.68).mul(normalView.dot(positionViewDirection).clamp(0, 1).oneMinus().pow(3.5)).mul(0.42).mul(viewAmbient);
     }
+    setPaint(m, { needs: finish === 'plain' ? ['HELD'] : ['HELD', finish.toUpperCase()] });
     viewCopies.set(key, m);
   }
   return m;

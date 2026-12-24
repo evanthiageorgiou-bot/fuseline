@@ -1,8 +1,8 @@
 # Fuseline
 
-A tactical 5v5 FPS vertical slice for the browser. TypeScript, Three.js (WebGPU with a WebGL2 fallback), Rapier, and an authoritative 64 Hz Node server.
+A tactical 5v5 FPS vertical slice for the browser. TypeScript, a renderer written for this game, Rapier physics, and an authoritative 64 Hz Node server.
 
-**[Play it in your browser](https://evanthiageorgiou-bot.github.io/fuseline/)** against bots. It needs a mouse and keyboard, but no graphics card: weak computers get [Flint](#flint-the-renderer-for-weak-computers), a renderer written for this game.
+**[Play it in your browser](https://evanthiageorgiou-bot.github.io/fuseline/)** against bots. It needs a mouse and keyboard, but no graphics card: weak computers get a simpler picture, drawn by the processor. [Flint](#flint-the-renderer), the renderer, does both.
 
 ![Main menu](docs/menu.jpg)
 
@@ -54,7 +54,7 @@ Server environment variables:
 | `DATA_DIR` | `data` | Folder for `accounts.json`. Back it up: it holds everyone's progress |
 | `STATIC_DIR` | the built client | Files to serve |
 
-URL parameters: `?engine=flint` or `?engine=full` picks the renderer, `?webgl` forces WebGL2, `?debug` opens the performance overlay, `?manifest=name.json` loads another manifest from `public/assets/`.
+URL parameters: `?engine=flint` draws on the processor, `?engine=full` uses the older Three.js renderer (add `?webgl` to keep that one off WebGPU), `?debug` opens the performance overlay, `?manifest=name.json` loads another manifest from `public/assets/`.
 
 Build variables for the client:
 
@@ -145,11 +145,21 @@ tests/        Rules, movement, netcode, security, lobby, running server, full bo
 
 The client sends input commands only. The server simulates at 64 Hz, rewinds hitboxes to what the shooter saw, and replies with snapshots. The client predicts its own movement with the same code and replays unacknowledged commands. Bots produce the same input commands as players.
 
-### Flint, the renderer for weak computers
+### Flint, the renderer
 
-Three.js needs WebGL or WebGPU. Without a graphics card a browser either has neither or imitates one very slowly. Flint (`src/client/flint/`) needs neither: `flint.c` draws the picture on the processor, compiled to a 29 KB WebAssembly file with SIMD, and the page shows it on a plain 2D canvas.
+Flint (`src/client/flint/`) draws every quality level. It has two halves behind one interface, `render/Display.ts`, and a player downloads only the one in use. Three.js no longer draws anything in a normal game; it loads the models, holds the scene and moves the skeletons.
 
-What makes it fast:
+**With a graphics card** (`flint/card/`, WebGL2): Low, Medium, High and Ultra.
+
+- **The level is one block of memory**, cut into 7 metre pieces. Pieces outside the view are skipped, and so are pieces and soldiers that buildings hide completely (`Hidden.ts`).
+- **Sun shadows of the level are drawn once.** Only what moves is drawn into a second, small shadow picture each frame, and walls that no moving thing can shade skip the second lookup.
+- **Every dot is shaded once.** Distances are drawn first, nearest things leading.
+- **Thinned models** stand in for shadows, distances and far soldiers.
+- **Steady resolution.** If a computer cannot hold 60 fps, the picture shrinks in small steps, to 60% of its size at most, and grows back when it can (`Pace.ts`). Only Auto also changes the level.
+
+**Without one**: Fastest. `flint.c` draws the picture on the processor, compiled to a 29 KB WebAssembly file with SIMD, and the page shows it on a plain 2D canvas.
+
+What makes that half fast:
 
 - **Light is worked out ahead of time** at four dots a metre: sun, shadows, sky, bounce and lamps. Drawing a wall is one texture times one light value.
 - **Nearest first, hidden things skipped.** Walls are drawn front to back. For every 8 by 8 pixels it knows the furthest thing drawn, so whatever lies behind is dropped before any of its pixels are looked at. The same test skips soldiers behind walls.
@@ -159,9 +169,11 @@ What makes it fast:
 
 It runs on one thread, because sharing memory between threads needs HTTP headers that GitHub Pages cannot send. Bot matches already use a second core.
 
-Three.js still holds the scene and moves the soldiers. Both renderers sit behind the interface in `render/Display.ts`, and each is a separate download. Auto picks Flint when there is no usable graphics card, when the browser reports 4 GB of memory or less, or after a visit where even the lowest quality was too slow. Settings also has it as Fastest.
+Auto picks the processor when there is no usable graphics card, when the browser reports 4 GB of memory or less, or after a visit where even the lowest quality was too slow. Settings also has it as Fastest.
 
-`npm run flint` compiles `flint.c`; it needs clang and `wasm-ld`. The compiled file is in the repository, so nobody else needs them.
+`npm run flint` compiles `flint.c`; it needs clang and `wasm-ld`. The compiled file is in the repository, so nobody else needs them. It is C rather than Rust because both become the same kind of WebAssembly through the same compiler back end, so no speed was expected from a rewrite; that was not measured.
+
+The older renderer (`render/Stage.ts`) stays for working out light and for comparing pictures.
 
 **Maps.** Saltworks and Drydock, both with two bomb sites. Each is a file in `src/shared/map/` holding its blocks, lamps, spawns and bot routes.
 
@@ -232,22 +244,24 @@ Flint cannot do without its files. After changing a map, a surface or a model, o
 
 ## Performance
 
-Measured at 1280x720 on an AMD 610M integrated GPU, WebGL2, frame cap off, 16 seconds of a 5v5 match with bots at High:
+Measured at 1920x1080 on a Ryzen 5 7520U laptop with its built-in AMD 610M graphics, in a 5v5 match with bots, frame cap off:
 
-| Map | Average | Slowest 1% of frames |
+| Quality | Saltworks | Drydock |
 |---|---|---|
-| Saltworks | 66 fps | 43 ms |
-| Drydock | 60 to 66 fps | 33 to 37 ms |
+| Ultra | 69 fps | 66 fps |
+| High | 83 fps | 88 fps |
+| Medium | 79 fps | |
+| Low (1536x864) | 143 fps | |
 
-Single frames of about 150 ms can still happen. In earlier measurements Medium was about 67 fps and Ultra about 39, when High was about 60. The default, Auto, moves between levels to stay smooth.
+The older renderer managed 23 fps at Ultra, 37 at High and 77 at Low on Saltworks. These are single runs of 9 seconds, and runs differ by a few frames.
 
-The skyline, rooftop detail and ground pass were timed against the previous build by alternating the two with the frame cap off: 14.5 ms against 14.8 ms per frame at High, averaged over five fixed views, so the figures above should still hold. A depth-only pass of building cores (`buildOccluder` in `MapMesh.ts`) pays for the additions.
+With the browser's normal 60 fps cap, Ultra averaged 59.6 fps on Saltworks and 58.4 on Drydock over 20 seconds, with the slowest 1% of frames at 24 and 27 ms. Drydock shrank its picture to 95% for part of that. The first four seconds of a match are rougher, about 55 fps, and single frames of 100 to 150 ms can still happen.
 
 A first visit downloads about 12 MB before the menu appears. Full-size surface textures, about 6 MB more, arrive while the menu is up, except at Low quality.
 
 ### Without a graphics card
 
-Measured with Flint on the same laptop: graphics card switched off in the browser (no WebGL at all), the browser held to two processor cores, other programs open, 1280x720 window, 14 seconds of a 5v5 bot match, the browser's normal 60 fps cap. The slower processors are imitated by the browser's throttling, which slows the page's main thread only. No real 4 GB laptop has been tried yet.
+Measured on the same laptop: graphics card switched off in the browser (no WebGL at all), the browser held to two processor cores, other programs open, 1280x720 window, 14 seconds of a 5v5 bot match, the browser's normal 60 fps cap. The slower processors are imitated by the browser's throttling, which slows the page's main thread only. No real 4 GB laptop has been tried yet.
 
 | Processor | Map | Average | Slowest 1% of frames | Menu ready after |
 |---|---|---|---|---|
@@ -260,8 +274,8 @@ The whole browser used 0.9 to 1.2 GB while playing, of which Flint's own memory 
 
 ## Known limitations
 
-- Flint shows simpler graphics: a lower resolution on slow computers, no reflections, no surface relief, no moving shadows except a soft patch under soldiers, and the skyline is a flat picture.
-- WebGPU has not been run: the development machine only offered WebGL2.
+- Without a graphics card the graphics are simpler: a lower resolution on slow computers, no reflections, no surface relief, no moving shadows except a soft patch under soldiers, and the skyline is a flat picture.
+- Flint uses WebGL2, not WebGPU. It has been run on one graphics card, an AMD 610M.
 - **Aimbots are not detected.** They only use what a player can see anyway.
 - **A modified client can see slightly ahead.** By pretending to be slow (up to 200 ms) it is sent enemies a little earlier, no more than someone with a truly slow line. Shots can look up to 250 ms back, fully so in a player's first moments, before their usual delay is known.
 - **A modified client can hold back its movement and catch up at once**, like a stuttering connection, by up to a fifth of a second.
@@ -278,7 +292,7 @@ The whole browser used 0.9 to 1.2 GB while playing, of which Flint's own memory 
 - Matches and lobbies live in one server's memory, so restarting it ends them and they cannot be spread over several servers.
 - Players do not collide with each other. Falls are animated, not simulated, and nobody drops their weapon or sprints.
 - Soldiers share one body per team, with five faces each. Fingers on third-person hands are fixed.
-- Ambient occlusion only runs at Ultra quality. No cascaded shadows; bounced light is stored per vertex, not in lightmaps (Flint does use lightmaps).
+- No cascaded shadows; bounced light is stored per vertex, not in lightmaps (the processor half does use lightmaps).
 - The concrete barriers taper, but their collision is a plain box. Decals are flat quads trimmed at surface edges by collision, so they ignore visual-only trim such as shutters. Windows are recessed visually but solid and flat for bullets.
 - The client bundle is about 2 MB gzipped, partly because Rapier's WebAssembly is inlined. Textures are WebP, not KTX2.
 

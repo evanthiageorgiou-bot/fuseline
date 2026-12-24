@@ -1,7 +1,8 @@
-import { DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MeshStandardNodeMaterial, RepeatWrapping, type Node } from 'three/webgpu';
+import { DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MeshStandardNodeMaterial, RepeatWrapping, type Node, type Texture } from 'three/webgpu';
 import { attribute, diffuseColor, mix, normalGeometry, smoothstep, texture, uv, vec2, vec3 } from 'three/tsl';
 import type { AssetLoader } from '../assets/AssetLoader';
 import { fbm } from './noise';
+import { setPaint, type Paint } from './Paint';
 import { generatePbr, type MaterialId, type PbrSet } from './ProceduralTextures';
 
 export const MATERIAL_IDS: MaterialId[] = ['plaster', 'brick', 'concrete', 'paving', 'tile', 'wood', 'crate', 'paint', 'corrugated', 'salt', 'glass'];
@@ -24,6 +25,20 @@ const makeNoise = (): DataTexture => {
   t.generateMipmaps = true;
   t.needsUpdate = true;
   return t;
+};
+
+/** Which of our engine's surface kinds each material is. The sums are the same as in `vary` below. */
+const SURFACE: Partial<Record<MaterialId, string[]>> = {
+  plaster: ['SURFACE 1', 'WALL 1.0'], concrete: ['SURFACE 1', 'WALL 1.0'], brick: ['SURFACE 1', 'WALL 1.25'], paving: ['SURFACE 2'], tile: ['SURFACE 2'], glass: ['SURFACE 3'],
+};
+
+/** Whether any noticeable part of a surface is metal, going by the average of its third channel. */
+const hasMetal = (orm: Texture): boolean => {
+  const g = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d', { willReadFrequently: true });
+  // Made-up pictures are bare numbers, which a canvas cannot draw. Those are kept as they are.
+  if (!g || (orm.image as { data?: unknown }).data) return true;
+  g.drawImage(orm.image as CanvasImageSource, 0, 0, 8, 8);
+  return g.getImageData(0, 0, 8, 8).data.some((v, i) => i % 4 === 2 && v > 6);
 };
 
 interface Surface {
@@ -64,8 +79,14 @@ export class MaterialLibrary {
       if (!slot?.albedo) continue;
       for (const [key, url, srgb] of [['map', slot.albedo, true], ['normalMap', slot.normal, false], ['orm', slot.orm, false]] as const) {
         const t = await assets.texture(url, srgb);
-        // Decoding here keeps it off the frame that first draws with it.
-        if (t?.image instanceof HTMLImageElement) await t.image.decode().catch(() => {});
+        // Unpacking and turning it here keeps that work off the frame that first draws with it.
+        if (t?.image instanceof HTMLImageElement) {
+          const ready = await createImageBitmap(t.image, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(() => null);
+          if (ready) {
+            t.image = ready;
+            t.flipY = false;
+          }
+        }
         await new Promise((r) => requestAnimationFrame(r));
         if (t) apply({ [key]: t });
       }
@@ -79,6 +100,8 @@ export class MaterialLibrary {
     // One fetch of the packed texture feeds three inputs.
     const orm = texture(pbr.orm, uv());
     const albedo = texture(pbr.map, uv());
+    const paint: Partial<Paint> = { map: pbr.map, normalMap: pbr.normalMap, roughMap: pbr.orm, metalMap: pbr.orm, noise: this.noise, rough: 1, metal: 1, tile: this.tileSize(id), packs: !hasMetal(pbr.orm), needs: SURFACE[id] ?? ['SURFACE 0'] };
+    setPaint(m, paint);
     this.upgrades.push({
       id,
       apply: (t) => {
@@ -86,6 +109,7 @@ export class MaterialLibrary {
         if (t.map) albedo.value = t.map;
         if (t.orm) orm.value = t.orm;
         if (t.normalMap) m.normalMap = t.normalMap;
+        Object.assign(paint, t.map && { map: t.map }, t.orm && { roughMap: t.orm, metalMap: t.orm }, t.normalMap && { normalMap: t.normalMap });
         old?.dispose();
       },
     });

@@ -3,6 +3,7 @@ import { texture, uv } from 'three/tsl';
 import { hash2 } from '../../shared/math';
 import { Team } from '../../shared/types';
 import { tileNoise } from '../render/noise';
+import { setPaint } from '../render/Paint';
 
 /*
  * Sculpted face for the imported soldier, whose own was flattened when the model was compressed. Everything here is in
@@ -345,6 +346,7 @@ export class Face {
       // Colour in RGB, roughness in A.
       const picture = paint(read(skin), look, team);
       material.userData.picture = picture;
+      setPaint(material, { map: picture, needs: ['FACE'] });
       const t = texture(picture, uv());
       material.colorNode = t.rgb;
       material.roughnessNode = t.a;

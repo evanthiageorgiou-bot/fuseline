@@ -84,7 +84,8 @@ const warmUp = async (stage: Display, assets: AssetLoader, fx: Effects): Promise
 /** Sets up one of the two renderers. Each is a separate download, so nobody fetches the one they do not use. */
 const createWorld = async (engine: Engine, canvas: HTMLCanvasElement, quality: QualitySetting, webgl: boolean, assets: AssetLoader, map: MapId, onProgress: (f: number) => void): Promise<World> => {
   if (engine === 'flint') return (await import('./flint/FlintWorld')).FlintWorld.create(canvas, assets);
-  const world = await (await import('./render/FullWorld')).FullWorld.create(canvas, quality, webgl, assets, MAPS[map].sunDir, onProgress);
+  if (engine === 'full') return (await import('./render/FullWorld')).FullWorld.create(canvas, quality, webgl, assets, MAPS[map].sunDir, onProgress);
+  const world = await (await import('./flint/card/CardWorld')).CardWorld.create(canvas, quality, assets, MAPS[map].sunDir, onProgress);
   world.display.tooSlow = rememberSlow;
   return world;
 };

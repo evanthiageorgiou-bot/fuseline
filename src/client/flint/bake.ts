@@ -13,8 +13,7 @@ import { buildSkyline } from '../render/Skyline';
 import { Viewmodel } from '../viewmodel/Viewmodel';
 import { createWeaponModel } from '../viewmodel/WeaponModels';
 import { pixels } from './Flint';
-import { shapeKey } from './FlintWorld';
-import { FACE, flintStamp, pack, PROP, writeMap, writeThin } from './FlintMap';
+import { FACE, flintStamp, pack, PROP, writeMap, writeThin, shapeKey } from './FlintMap';
 import { simplify } from './simplify';
 
 // Makes the files in public/assets/flint/. Only used in development, from the console hook in main.ts.

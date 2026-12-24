@@ -1,3 +1,4 @@
+import type { BufferGeometry } from 'three/webgpu';
 import type { MapDef } from '../../shared/map/schema';
 import { lightStamp } from '../render/BakedLight';
 import { BAKE_VERSION, SUN } from '../render/LightBaker';
@@ -68,4 +69,23 @@ export const readThin = (data: ArrayBuffer): Map<number, Uint32Array> => {
   const out = new Map<number, Uint32Array>();
   for (let at = 0; at + 2 <= all.length; at += 2 + all[at + 1]) out.set(all[at], all.subarray(at + 2, at + 2 + all[at + 1]));
   return out;
+};
+
+export const FLINT_FILES = 'assets/flint/';
+/** One of our engine's own files, unpacked. Null when it is not there. */
+export const fetched = async (name: string): Promise<ArrayBuffer | null> => {
+  const res = await fetch(FLINT_FILES + name).catch(() => null);
+  return res?.ok ? unpack(await res.arrayBuffer()) : null;
+};
+
+/** Names a geometry by its size and a sample of its corners, so the thinned version made for it can be found again. */
+export const shapeKey = (g: BufferGeometry): number => {
+  const pos = g.getAttribute('position');
+  let h = 0x811c9dc5;
+  const add = (v: number): void => void (h = Math.imul(h ^ (v & 0xffff), 0x01000193) >>> 0);
+  add(pos.count);
+  add(g.index?.count ?? 0);
+  const step = Math.max(1, Math.floor(pos.count / 40));
+  for (let i = 0; i < pos.count; i += step) for (let k = 0; k < 3; k++) add(Math.round(pos.getComponent(i, k) * 1000));
+  return h;
 };

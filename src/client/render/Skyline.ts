@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Mesh, MeshStandardNodeMaterial } from 'three/webgpu';
 import { float } from 'three/tsl';
+import { setPaint } from './Paint';
 import { cross, hash2, norm, sub, v3, type Vec3 } from '../../shared/math';
 import { pointInBlock, type MapDef } from '../../shared/map/schema';
 import { MeshBuilder, type Tint } from './MapMesh';
@@ -223,6 +224,7 @@ export const buildSkyline = (map: MapDef, cables = true): Mesh => {
   m.name = 'skyline';
   // No bake out here, so stand in for it: buildings this size shade each other and the ground.
   m.aoNode = float(0.5);
+  setPaint(m, { open: 0.5 });
   const mesh = new Mesh(g, m);
   mesh.name = 'skyline';
   // After the map, which hides most of it.

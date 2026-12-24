@@ -3,6 +3,7 @@ import { float, mix, mx_noise_float, normalGeometry, positionGeometry, positionL
 import { WeaponId } from '../../shared/config/weapons';
 import { Team } from '../../shared/types';
 import type { AssetLoader } from '../assets/AssetLoader';
+import { setPaint } from '../render/Paint';
 import { FINISH as F, PartBuilder, type Finish } from './PartBuilder';
 import { toViewMaterial, viewAmbient, viewMaterial } from './WeaponModels';
 
@@ -58,6 +59,7 @@ const gloveMaterial = (side: 1 | -1, team: Team): MeshStandardNodeMaterial => {
   m.userData.tint = tan ? [0.085, 0.06, 0.036] : [0.021, 0.023, 0.027];
   m.roughnessNode = mix(mix(float(0.95), grain.mul(0.2).add(0.74), palm), float(0.42), guard.max(strap));
   m.aoNode = viewAmbient;
+  setPaint(m, { side, needs: ['HELD', 'GLOVE', ...(tan ? ['TAN'] : [])] });
   // Fabric thickness over the bare hand, more on the guard and strap.
   m.positionNode = positionLocal.add(normalGeometry.mul(guard.mul(0.0022).add(strap.mul(0.0014)).add(0.0009)));
   return m;

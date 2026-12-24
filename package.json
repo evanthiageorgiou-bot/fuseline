@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Tactical FPS vertical slice: Three.js WebGPU client, authoritative Node.js server, offline bots.",
+  "description": "Tactical FPS vertical slice: browser client with its own renderer, authoritative Node.js server, offline bots.",
   "engines": {
     "node": ">=20.19"
   },
