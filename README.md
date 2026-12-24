@@ -2,7 +2,7 @@
 
 A tactical 5v5 FPS vertical slice for the browser. TypeScript, Three.js (WebGPU with a WebGL2 fallback), Rapier, and an authoritative 64 Hz Node server.
 
-**[Play it in your browser](https://evanthiageorgiou-bot.github.io/fuseline/)** against bots. It needs a mouse and keyboard.
+**[Play it in your browser](https://evanthiageorgiou-bot.github.io/fuseline/)** against bots. It needs a mouse and keyboard, but no graphics card: weak computers get [Flint](#flint-the-renderer-for-weak-computers), a renderer written for this game.
 
 ![Main menu](docs/menu.jpg)
 
@@ -54,7 +54,7 @@ Server environment variables:
 | `DATA_DIR` | `data` | Folder for `accounts.json`. Back it up: it holds everyone's progress |
 | `STATIC_DIR` | the built client | Files to serve |
 
-URL parameters: `?webgl` forces WebGL2, `?debug` opens the performance overlay, `?manifest=name.json` loads another manifest from `public/assets/`.
+URL parameters: `?engine=flint` or `?engine=full` picks the renderer, `?webgl` forces WebGL2, `?debug` opens the performance overlay, `?manifest=name.json` loads another manifest from `public/assets/`.
 
 Build variables for the client:
 
@@ -127,11 +127,29 @@ src/shared/   Simulation used by every host: movement, weapons, hitboxes, map, w
 src/game/     Match rules, bots, grenades, lag compensation. No I/O, so it runs in Node, a Web Worker and tests
 src/server/   HTTP and WebSocket shell around src/game
 src/client/   Rendering, input, audio, prediction and interpolation, HUD
-scripts/      Dev runner, two-browser test, model preparation
+scripts/      Dev runner, two-browser test, model preparation, renderer build
 tests/        Rules, movement, netcode, security, lobby, running server, full bot matches
 ```
 
 The client sends input commands only. The server simulates at 64 Hz, rewinds hitboxes to what the shooter saw, and replies with snapshots. The client predicts its own movement with the same code and replays unacknowledged commands. Bots produce the same input commands as players.
+
+### Flint, the renderer for weak computers
+
+Three.js needs WebGL or WebGPU. Without a graphics card a browser either has neither or imitates one very slowly. Flint (`src/client/flint/`) needs neither: `flint.c` draws the picture on the processor, compiled to a 29 KB WebAssembly file with SIMD, and the page shows it on a plain 2D canvas.
+
+What makes it fast:
+
+- **Light is worked out ahead of time** at four dots a metre: sun, shadows, sky, bounce and lamps. Drawing a wall is one texture times one light value.
+- **Nearest first, hidden things skipped.** Walls are drawn front to back. For every 8 by 8 pixels it knows the furthest thing drawn, so whatever lies behind is dropped before any of its pixels are looked at. The same test skips soldiers behind walls.
+- **Eight pixels at a time.** Depth is tested before textures are read. Perspective is exact every eighth pixel and blended in between.
+- **Thinned models and small textures**, made once from the full ones.
+- **The resolution follows the computer**, from 216 to 1080 rows, stretched to fill the window.
+
+It runs on one thread, because sharing memory between threads needs HTTP headers that GitHub Pages cannot send. Bot matches already use a second core.
+
+Three.js still holds the scene and moves the soldiers. Both renderers sit behind the interface in `render/Display.ts`, and each is a separate download. Auto picks Flint when there is no usable graphics card, when the browser reports 4 GB of memory or less, or after a visit where even the lowest quality was too slow. Settings also has it as Fastest.
+
+`npm run flint` compiles `flint.c`; it needs clang and `wasm-ld`. The compiled file is in the repository, so nobody else needs them.
 
 **Maps.** Saltworks and Drydock, both with two bomb sites. Each is a file in `src/shared/map/` holding its blocks, lamps, spawns and bot routes.
 
@@ -198,6 +216,8 @@ After either of them, run `python3 scripts/shrink-assets.py` (needs numpy and Pi
 
 Bounced light is worked out ahead of time and stored in `public/assets/light/`. If a map changes, the game notices, ignores the old file and works the light out while loading, which adds a few seconds, and `npm test` fails as a reminder. To save new files, run `await __fuseline.saveLight()` in the browser console of the development server and move the downloads into that folder.
 
+Flint cannot do without its files. After changing a map, a surface or a model, open the development server with `?engine=full`, run `await __fuseline.saveFlint()` in the console (about a minute and a half) and move the downloads into `public/assets/flint/`.
+
 ## Performance
 
 Measured at 1280x720 on an AMD 610M integrated GPU, WebGL2, frame cap off, 16 seconds of a 5v5 match with bots at High:
@@ -213,8 +233,22 @@ The skyline, rooftop detail and ground pass were timed against the previous buil
 
 A first visit downloads about 12 MB before the menu appears. Full-size surface textures, about 6 MB more, arrive while the menu is up, except at Low quality.
 
+### Without a graphics card
+
+Measured with Flint on the same laptop: graphics card switched off in the browser (no WebGL at all), the browser held to two processor cores, other programs open, 1280x720 window, 14 seconds of a 5v5 bot match, the browser's normal 60 fps cap. The slower processors are imitated by the browser's throttling, which slows the page's main thread only. No real 4 GB laptop has been tried yet.
+
+| Processor | Map | Average | Slowest 1% of frames | Menu ready after |
+|---|---|---|---|---|
+| Ryzen 5 7520U, two cores | Saltworks | 59 fps | 21 ms | 3.9 s |
+| Same | Drydock | 58 fps | 23 ms | 3.1 s |
+| Made twice as slow | Saltworks | 59 fps | 25 ms | 5.1 s |
+| Made three times as slow | Saltworks | 42 fps | 38 ms | 7.3 s |
+
+The whole browser used 0.9 to 1.2 GB while playing, of which Flint's own memory is about 50 MB. In the slower cases the picture is at or near its smallest size, 384 by 216. Before Flint, the game never got into a match without a graphics card.
+
 ## Known limitations
 
+- Flint shows simpler graphics: a lower resolution on slow computers, no reflections, no surface relief, no moving shadows except a soft patch under soldiers, and the skyline is a flat picture.
 - WebGPU has not been run: the development machine only offered WebGL2.
 - **Aimbots are not detected.** They only use what a player can see anyway.
 - **A modified client can see slightly ahead.** By pretending to be slow (up to 200 ms) it is sent enemies a little earlier, no more than someone with a truly slow line. Shots can look up to 250 ms back, fully so in a player's first moments, before their usual delay is known.
@@ -229,7 +263,7 @@ A first visit downloads about 12 MB before the menu appears. Full-size surface t
 - Matches and lobbies live in one server's memory, so restarting it ends them and they cannot be spread over several servers.
 - Players do not collide with each other. Falls are animated, not simulated, and nobody drops their weapon or sprints.
 - Soldiers share one body per team, with five faces each. Fingers on third-person hands are fixed.
-- Ambient occlusion only runs at Ultra quality. No cascaded shadows; bounced light is stored per vertex, not in lightmaps.
+- Ambient occlusion only runs at Ultra quality. No cascaded shadows; bounced light is stored per vertex, not in lightmaps (Flint does use lightmaps).
 - The concrete barriers taper, but their collision is a plain box. Decals are flat quads trimmed at surface edges by collision, so they ignore visual-only trim such as shutters. Windows are recessed visually but solid and flat for bullets.
 - The client bundle is about 2 MB gzipped, partly because Rapier's WebAssembly is inlined. Textures are WebP, not KTX2.
 

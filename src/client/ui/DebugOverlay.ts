@@ -1,4 +1,4 @@
-import type { Stage } from '../render/Stage';
+import type { Display } from '../render/Display';
 import { h, setText } from './dom';
 
 export interface DebugNet {
@@ -26,7 +26,7 @@ export class DebugOverlay {
   /** Latest figures, also read by automated checks. */
   stats = { fps: 0, frameMs: 0, p99: 0, draws: 0, tris: 0 };
 
-  constructor(private readonly stage: Stage) {
+  constructor(private readonly stage: Display) {
     this.graph.width = 240;
     this.graph.height = 44;
     document.body.append(this.el);
@@ -45,15 +45,15 @@ export class DebugOverlay {
     this.next = now + 250;
     const sorted = [...this.frames].sort((a, b) => a - b);
     const avg = this.frames.reduce((a, b) => a + b, 0) / this.frames.length;
-    const { render, memory } = this.stage.renderer.info;
-    this.stats = { fps: 1000 / avg, frameMs: avg, p99: sorted[Math.floor(sorted.length * 0.99)] ?? 0, draws: render.drawCalls, tris: render.triangles };
+    const { draws, tris, note } = this.stage.stats();
+    this.stats = { fps: 1000 / avg, frameMs: avg, p99: sorted[Math.floor(sorted.length * 0.99)] ?? 0, draws, tris };
     if (!this.visible) return;
     const s = this.stats;
     const n = net();
     const lines = [
       `${s.fps.toFixed(0)} fps   ${s.frameMs.toFixed(1)} ms avg   ${s.p99.toFixed(1)} ms p99`,
       `${this.stage.backend}   ${s.draws} draw calls   ${(s.tris / 1000).toFixed(0)}k tris`,
-      `${memory.geometries} geometries   ${memory.textures} textures   ${this.stage.quality} quality`,
+      note,
     ];
     if (n) {
       lines.push(

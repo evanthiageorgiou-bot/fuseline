@@ -26,6 +26,15 @@ interface Bucket {
   col: number[];
 }
 
+/** How a surface's colour shifts from place to place: broad patches that hide tiling, and dirt gathering near the ground. */
+export const weathering = (mat: MaterialId, p: Vec3, n: Vec3): Tint => {
+  const macro = 0.9 + 0.2 * fbm((p.x + 50) / 100, (p.z + p.y * 1.7 + 50) / 110, 24, 2, 80);
+  // Props pick up less, but enough to sit on the floor instead of hovering over it.
+  const upright = Math.abs(n.y) < 0.5;
+  const grime = !upright ? 1 : mat === 'plaster' || mat === 'brick' ? 1 - 0.38 * smooth(1.6, 0, p.y) : mat === 'wood' || mat === 'concrete' ? 1 - 0.34 * smooth(0.7, 0, p.y) : 1;
+  return [macro * grime, macro * (grime * 0.98 + 0.02 * grime * grime), macro * grime ** 1.45];
+};
+
 /** Moves the nearest free inner grid line onto each value, or adds one when both neighbours are taken. */
 const snap = (grid: number[], pinned: Set<number>, lo: number, hi: number): void => {
   for (const [x, away] of [[lo, hi], [hi, lo]]) {
@@ -52,14 +61,15 @@ export class MeshBuilder {
   probe: Vec3 | null = null;
   /** Openings cut out of building walls. */
   holes: WindowHole[] = [];
-  constructor(private readonly solids: Block[], private readonly tile: (id: MaterialId) => number) {}
+  /** With `coarse`, faces stay whole and unweathered: for a renderer that keeps light in a picture instead of in corners. */
+  constructor(private readonly solids: Block[], private readonly tile: (id: MaterialId) => number, private readonly coarse = false) {}
 
   /** Corners in counter-clockwise order; u runs a->b, v runs a->d. `fit` maps the whole face to 0..1. `nEnd` is the normal at u = 1, for smooth shading. */
   quad(mat: MaterialId, a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3, tint: Tint, seg: number, fit: boolean, self?: Block, nEnd: Vec3 = n, turn = false): void {
     const lu = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
     const lv = Math.hypot(d.x - a.x, d.y - a.y, d.z - a.z);
-    const nu = Math.max(1, Math.ceil(lu / seg));
-    const nv = Math.max(1, Math.ceil(lv / seg));
+    const nu = this.coarse ? 1 : Math.max(1, Math.ceil(lu / seg));
+    const nv = this.coarse ? 1 : Math.max(1, Math.ceil(lv / seg));
     const t = this.tile(mat);
     const point = (u: number, v: number): Vec3 => {
       const w = [(1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v];
@@ -101,7 +111,11 @@ export class MeshBuilder {
           return this.solids.some((s) => s !== self && pointInBlock(s, probe));
         };
         // Probed detail is placed by hand, often inside a wall on purpose.
-        if (!this.probe && buried(mid) && [[0, 0], [1, 0], [1, 1], [0, 1]].every(([du, dv]) => buried(point(us[i + du], vs[j + dv])))) continue;
+        if (!this.probe && buried(mid) && [[0, 0], [1, 0], [1, 1], [0, 1]].every(([du, dv]) => buried(point(us[i + du], vs[j + dv])))) {
+          // A whole face can have hidden corners and a hidden middle, yet show in between.
+          const steps = Array.from({ length: 24 }, (_, k) => (k + 0.5) / 24);
+          if (!this.coarse || steps.every((s) => steps.every((t) => buried(point(us[i] + (us[i + 1] - us[i]) * s, vs[j] + (vs[j + 1] - vs[j]) * t))))) continue;
+        }
         for (const [du, dv] of [[0, 0], [1, 0], [1, 1], [0, 1]] as const) {
           const u = us[i + du];
           const v = vs[j + dv];
@@ -112,12 +126,9 @@ export class MeshBuilder {
           k.nrm.push(n.x + (nEnd.x - n.x) * u, n.y + (nEnd.y - n.y) * u, n.z + (nEnd.z - n.z) * u);
           const st = fit ? ([u, v] as [number, number]) : coord(p);
           k.uv.push(...(turn ? st.reverse() : st));
-          // Low-frequency variation hides tiling, and walls collect dirt near the ground. Baked per vertex: free at runtime.
-          const macro = 0.9 + 0.2 * fbm((p.x + 50) / 100, (p.z + p.y * 1.7 + 50) / 110, 24, 2, 80);
-          // Props pick up less, but enough to sit on the floor instead of hovering over it.
-          const upright = Math.abs(n.y) < 0.5;
-          const grime = !upright ? 1 : mat === 'plaster' || mat === 'brick' ? 1 - 0.38 * smooth(1.6, 0, p.y) : mat === 'wood' || mat === 'concrete' ? 1 - 0.34 * smooth(0.7, 0, p.y) : 1;
-          k.col.push(tint[0] * macro * grime, tint[1] * macro * (grime * 0.98 + 0.02 * grime * grime), tint[2] * macro * grime ** 1.45);
+          // Baked per vertex: free at runtime.
+          const w = this.coarse ? WHITE : weathering(mat, p, n);
+          k.col.push(tint[0] * w[0], tint[1] * w[1], tint[2] * w[2]);
         }
       }
     }
@@ -253,12 +264,8 @@ const buildOccluder = (map: MapDef): Mesh => {
   return mesh;
 };
 
-/** Turns the map definition into a few merged, light-baked meshes (one draw call per material). */
-export const buildMapMesh = async (
-  map: MapDef, mats: MaterialLibrary, assets: AssetLoader, baker: LightBaker, onProgress: (f: number) => void,
-): Promise<Group> => {
-  const root = new Group();
-  root.name = 'map';
+/** Lays out everything in a map: flat surfaces in the builder, models in the batch. Nothing is lit yet. */
+export const layOutMap = async (map: MapDef, tile: (id: MaterialId) => number, assets: AssetLoader, baker: LightBaker, coarse = false): Promise<{ mb: MeshBuilder; batch: PropBatch }> => {
   // Load prop models first: a block shown as a model must not hide the floor under it.
   const models = new Map<string, ModelAsset>();
   await Promise.all([...new Set(map.blocks.flatMap((b) => b.prop ?? []))].map(async (k) => {
@@ -266,7 +273,7 @@ export const buildMapMesh = async (
     if (m) models.set(k, m);
   }));
   const solids = map.blocks.filter((b) => b.solid && b.id !== 'ground' && !models.has(b.prop ?? ''));
-  const mb = new MeshBuilder(solids, (id) => mats.tileSize(id));
+  const mb = new MeshBuilder(solids, tile, coarse);
   mb.holes = windowHoles(map);
   const batch = new PropBatch(baker);
   // The drawn-on frame of the procedural crate texture is only a stand-in for when there is no real wood texture.
@@ -313,6 +320,16 @@ export const buildMapMesh = async (
     return model !== null;
   });
   addClutter(map, mb);
+  return { mb, batch };
+};
+
+/** Turns the map definition into a few merged, light-baked meshes (one draw call per material). */
+export const buildMapMesh = async (
+  map: MapDef, mats: MaterialLibrary, assets: AssetLoader, baker: LightBaker, onProgress: (f: number) => void,
+): Promise<Group> => {
+  const root = new Group();
+  root.name = 'map';
+  const { mb, batch } = await layOutMap(map, (id) => mats.tileSize(id), assets, baker);
   batch.build(root);
   root.add(buildOccluder(map), buildSkyline(map), buildGrounding(map, mats.noise));
 

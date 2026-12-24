@@ -202,7 +202,8 @@ const addCables = (map: MapDef, mb: MeshBuilder): void => {
 };
 
 /** Everything overhead and out of bounds: one untextured draw call that casts no shadows and needs no light bake. */
-export const buildSkyline = (map: MapDef): Mesh => {
+/** `cables` adds the wires strung between the map's own roofs. */
+export const buildSkyline = (map: MapDef, cables = true): Mesh => {
   const mb = new MeshBuilder([], () => 1);
   addSkyline(mb);
   if (map.farSideTurned) {
@@ -210,7 +211,7 @@ export const buildSkyline = (map: MapDef): Mesh => {
       if (a) for (let i = 0; i < a.length; i += 3) [a[i], a[i + 2]] = [-a[i], -a[i + 2]];
     }
   }
-  addCables(map, mb);
+  if (cables) addCables(map, mb);
   const g = new BufferGeometry();
   const k = mb.buckets.get('paint');
   if (!k) throw new Error('Skyline is empty');

@@ -3,6 +3,7 @@
 //   npm run test:play                      one round on Saltworks, about a minute
 //   npm run test:play -- --map=drydock     the other map
 //   npm run test:play -- --full            a whole match, about four minutes
+//   npm run test:play -- --engine=flint    with the renderer for computers without a graphics card
 //   npm run test:play -- --shots=folder    also saves screenshots
 //
 // It starts its own game server, page server and browsers on free ports, and leaves nothing behind. Needs Chrome, Chromium,
@@ -20,6 +21,7 @@ const arg = (k) => process.argv.find((a) => a === `--${k}` || a.startsWith(`--${
 const MAP = arg('map') || 'saltworks';
 const FULL = arg('full') !== '';
 const SHOTS = arg('shots');
+const ENGINE = arg('engine');
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const BROWSER = [process.env.BROWSER, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/brave-browser', '/usr/bin/microsoft-edge',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].find((p) => p && existsSync(p));
@@ -197,7 +199,7 @@ const main = async () => {
   const pages = await createPages({ cacheDir: join(dir, 'vite'), logLevel: 'error', server: { port: pagePort, host: '127.0.0.1', strictPort: true, watch: null, hmr: false } });
   await pages.listen();
   closers.push(() => pages.close());
-  const url = `http://127.0.0.1:${pagePort}/?webgl`;
+  const url = `http://127.0.0.1:${pagePort}/?${ENGINE === 'flint' ? 'engine=flint' : 'webgl'}`;
 
   const ann = await openBrowser('Ann');
   const ben = await openBrowser('Ben');

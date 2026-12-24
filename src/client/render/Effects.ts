@@ -6,7 +6,7 @@ import type { PhysicsWorld } from '../../shared/sim/physics';
 import { Decals } from './Decals';
 import { Particles, Sprite } from './Particles';
 import { Shells } from './Shells';
-import type { Stage } from './Stage';
+import type { Display } from './Display';
 
 const rnd = (s: number): number => (Math.random() - 0.5) * 2 * s;
 const jitter = (v: Vec3, s: number): Vec3 => v3(v.x + rnd(s), v.y + rnd(s), v.z + rnd(s));
@@ -27,7 +27,7 @@ export class Effects {
   private muzzle = 0;
   private blast = 0;
 
-  constructor(private readonly stage: Stage, private phys: PhysicsWorld) {
+  constructor(private readonly stage: Display, private phys: PhysicsWorld) {
     this.particles = new Particles(stage.scene);
     this.decals = new Decals(stage.scene, phys);
     this.shells = new Shells(stage.scene, phys);

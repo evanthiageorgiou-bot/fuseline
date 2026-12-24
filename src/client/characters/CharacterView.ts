@@ -477,6 +477,7 @@ export class CharacterView {
 
   constructor(private readonly scene: Scene, readonly team: Team, assets: AssetLoader, seed = 0) {
     this.body = new ProceduralBody(team);
+    this.root.name = 'soldier';
     this.root.add(this.tilt);
     this.tilt.add(this.body.mesh);
     scene.add(this.root);

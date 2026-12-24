@@ -13,6 +13,7 @@ import { v3 } from '../shared/math';
 import { accountCode, loadCareer, saveCareer, type CareerKind } from './app/Career';
 import { GameClient } from './app/GameClient';
 import { Level } from './app/Level';
+import { pickEngine, rememberSlow, type Engine } from './app/engine';
 import { loadSettings } from './app/Settings';
 import { AssetLoader } from './assets/AssetLoader';
 import { AudioEngine } from './audio/AudioEngine';
@@ -22,9 +23,7 @@ import { InputController } from './input/InputController';
 import { Session } from './net/Session';
 import { SocketTransport, WorkerTransport, type Transport } from './net/Transport';
 import { Effects } from './render/Effects';
-import { MaterialLibrary } from './render/MaterialLibrary';
-import { createSky } from './render/Sky';
-import { Stage } from './render/Stage';
+import type { Display, QualitySetting, World } from './render/Display';
 import { DebugOverlay } from './ui/DebugOverlay';
 import { Menu } from './ui/Menu';
 import { prepareIcons } from './ui/icons';
@@ -44,7 +43,7 @@ const fetchModels = (assets: AssetLoader): Promise<unknown> => {
 };
 
 /** Draws one of everything behind the loading screen, so the first shot or explosion does not stall on shader compilation. */
-const warmUp = async (stage: Stage, assets: AssetLoader, fx: Effects): Promise<void> => {
+const warmUp = async (stage: Display, assets: AssetLoader, fx: Effects): Promise<void> => {
   const { camera } = stage;
   camera.updateMatrixWorld();
   const at = v3(camera.position.x, camera.position.y, camera.position.z - 6);
@@ -80,6 +79,14 @@ const warmUp = async (stage: Stage, assets: AssetLoader, fx: Effects): Promise<v
   fx.update(10, camera);
 };
 
+/** Sets up one of the two renderers. Each is a separate download, so nobody fetches the one they do not use. */
+const createWorld = async (engine: Engine, canvas: HTMLCanvasElement, quality: QualitySetting, webgl: boolean, assets: AssetLoader, map: MapId, onProgress: (f: number) => void): Promise<World> => {
+  if (engine === 'flint') return (await import('./flint/FlintWorld')).FlintWorld.create(canvas, assets);
+  const world = await (await import('./render/FullWorld')).FullWorld.create(canvas, quality, webgl, assets, MAPS[map].sunDir, onProgress);
+  world.display.tooSlow = rememberSlow;
+  return world;
+};
+
 const boot = async (): Promise<void> => {
   const canvas = need<HTMLCanvasElement>('view');
   const settings = loadSettings();
@@ -88,6 +95,8 @@ const boot = async (): Promise<void> => {
   let { quality } = settings;
   let lineup: Lineup | null = null;
   let side = Team.None;
+  const engine = pickEngine(quality, params);
+  let restart = false;
 
   const input = new InputController(canvas);
   input.sensitivity = settings.sensitivity;
@@ -99,7 +108,7 @@ const boot = async (): Promise<void> => {
     const name = MAPS[id].name;
     menu.loading(`Loading ${name}`, 0);
     try {
-      level = await Level.load(id, stage, sky, view, mats, assets, (f) => menu.loading(`Loading ${name}`, f));
+      level = await Level.load(id, world, (f) => menu.loading(`Loading ${name}`, f));
     } finally {
       menu.loaded();
     }
@@ -143,6 +152,7 @@ const boot = async (): Promise<void> => {
     await input.lock();
   };
   const leave = (): void => {
+    if (restart) location.reload();
     game?.dispose();
     game = null;
     input.unlock();
@@ -181,23 +191,29 @@ const boot = async (): Promise<void> => {
     settings: (s) => {
       input.sensitivity = s.sensitivity;
       audio.setVolume(s.volume);
-      if (s.quality !== quality) stage.setQuality((quality = s.quality));
+      if (s.quality === quality) return;
+      quality = s.quality;
+      // The two renderers cannot share a page, so changing between them starts it afresh.
+      if (pickEngine(quality, params) === engine) stage.setQuality(quality);
+      else if (!game) location.reload();
+      else {
+        restart = true;
+        menu.say('The new graphics start when you leave this match.');
+      }
     },
   });
 
   menu.loading('Starting renderer', 0.02);
   const assets = new AssetLoader();
-  const [stage] = await Promise.all([Stage.create(canvas, settings.quality, params.has('webgl')), initPhysics(), assets.loadManifest()]);
+  await assets.loadManifest();
+  // Ask for the models now: they take the longest to arrive and are needed last.
+  const models = fetchModels(assets);
+  const [world] = await Promise.all([createWorld(engine, canvas, quality, params.has('webgl'), assets, settings.map, (f) => menu.loading('Loading surfaces', 0.08 + f * 0.37)), initPhysics()]);
+  const stage = world.display;
   const audio = new AudioEngine(assets);
   audio.setVolume(settings.volume);
 
-  menu.loading('Painting sky', 0.06);
-  // Ask for the models now: they take the longest to arrive and are needed last.
-  const models = fetchModels(assets);
-  const mats = new MaterialLibrary();
-  const [hdr, view] = await Promise.all([assets.environment(), assets.skyView(), mats.load(assets, (f) => menu.loading('Loading surfaces', 0.08 + f * 0.37))]);
-  const sky = hdr ?? createSky(MAPS[settings.map].sunDir);
-  let level = await Level.load(settings.map, stage, sky, view, mats, assets, (f) => menu.loading(`Loading ${MAPS[settings.map].name}`, 0.45 + f * 0.5));
+  let level = await Level.load(settings.map, world, (f) => menu.loading(`Loading ${MAPS[settings.map].name}`, 0.45 + f * 0.5));
 
   const debug = new DebugOverlay(stage);
   if (params.has('debug')) debug.toggle();
@@ -225,11 +241,11 @@ const boot = async (): Promise<void> => {
   lineup.map = level.id;
   lineup.show(side);
   menu.show(false);
-  if (settings.quality !== 'low') void mats.stream(assets);
+  world.settled();
 
   let last = performance.now();
   let skip = 5;
-  stage.renderer.setAnimationLoop(() => {
+  stage.loop(() => {
     const now = performance.now();
     if (game) game.frame(now);
     else lineup?.update(Math.min((now - last) / 1000, 0.1));
@@ -241,25 +257,45 @@ const boot = async (): Promise<void> => {
     last = now;
   });
 
-  /** Downloads each map's light file, for public/assets/light/. */
-  const saveLight = async (): Promise<void> => {
-    for (const id of Object.keys(MAPS) as MapId[]) {
-      await goTo(id);
+  /** Hands the browser some files to save. */
+  const save = (files: Record<string, Uint8Array<ArrayBuffer>>): void => {
+    for (const [name, data] of Object.entries(files)) {
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([level.lightFile()]));
-      a.download = `${id}.bin`;
+      a.href = URL.createObjectURL(new Blob([data]));
+      a.download = name;
       a.click();
       URL.revokeObjectURL(a.href);
     }
   };
+  /** Works out each map's light, for public/assets/light/. */
+  const makeLight = async (): Promise<Record<string, Uint8Array<ArrayBuffer>>> => {
+    const out: Record<string, Uint8Array<ArrayBuffer>> = {};
+    for (const id of Object.keys(MAPS) as MapId[]) {
+      await goTo(id);
+      const f = level.scenery.lightFile?.();
+      if (f) out[`${id}.bin`] = f;
+    }
+    return out;
+  };
+  /** Makes what the renderer for weak computers needs, for public/assets/flint/. Works with the full graphics only. */
+  const makeFlint = async (modelsOnly = false): Promise<Record<string, Uint8Array<ArrayBuffer>>> => {
+    const [{ bakeMap, bakeModels }, { FullWorld }] = await Promise.all([import('./flint/bake'), import('./render/FullWorld')]);
+    if (!(world instanceof FullWorld)) throw new Error('Open the game with ?engine=full first');
+    const out: Record<string, Uint8Array<ArrayBuffer>> = { 'models.bin': await bakeModels(world) };
+    for (const id of modelsOnly ? [] : (Object.keys(MAPS) as MapId[])) {
+      await goTo(id);
+      Object.assign(out, await bakeMap(id, level.map, level.phys, world));
+    }
+    return out;
+  };
 
   // Hook for automated checks and console poking; stripped from production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __fuseline: { stage, input, debug, phys: () => level.phys, level: () => level, menu, goTo, saveLight, assets: () => assets, lineup: () => lineup, game: () => game } });
+  if (import.meta.env.DEV) Object.assign(window, { __fuseline: { stage, input, debug, phys: () => level.phys, level: () => level, menu, goTo, makeLight, makeFlint, saveLight: async () => save(await makeLight()), saveFlint: async () => save(await makeFlint()), assets: () => assets, lineup: () => lineup, game: () => game } });
 };
 
 boot().catch((e: unknown) => {
   console.error(e);
   const m = need('menu');
   m.hidden = false;
-  m.textContent = `Fuseline could not start: ${e instanceof Error ? e.message : String(e)}. A browser with WebGPU or WebGL2 is required.`;
+  m.textContent = `Fuseline could not start: ${e instanceof Error ? e.message : String(e)}. Reload the page, or try the newest version of your browser.`;
 });

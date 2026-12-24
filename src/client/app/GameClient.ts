@@ -17,7 +17,7 @@ import { CharacterView } from '../characters/CharacterView';
 import type { Action, InputController } from '../input/InputController';
 import type { Session } from '../net/Session';
 import { FLASH_SIZE, type Effects } from '../render/Effects';
-import type { Stage } from '../render/Stage';
+import type { Display } from '../render/Display';
 import type { Blip } from '../ui/Radar';
 import type { DebugNet } from '../ui/DebugOverlay';
 import { Hud, TEAM_COLOR, TEAM_NAME } from '../ui/Hud';
@@ -58,7 +58,7 @@ export class GameClient {
   paused = false;
 
   constructor(
-    private readonly stage: Stage, private readonly map: MapDef, private readonly phys: PhysicsWorld, private readonly assets: AssetLoader,
+    private readonly stage: Display, private readonly map: MapDef, private readonly phys: PhysicsWorld, private readonly assets: AssetLoader,
     private readonly audio: AudioEngine, private readonly input: InputController, private readonly session: Session, private readonly settings: Settings,
     private readonly fx: Effects, hudRoot: HTMLElement,
   ) {

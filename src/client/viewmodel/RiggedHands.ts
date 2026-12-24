@@ -55,6 +55,7 @@ const gloveMaterial = (side: 1 | -1, team: Team): MeshStandardNodeMaterial => {
   const hide = tan ? vec3(0.052, 0.033, 0.019) : vec3(0.009, 0.0095, 0.011);
   const hard = vec3(0.011, 0.011, 0.012);
   m.colorNode = mix(mix(knit.mul(weave.mul(0.5).add(0.6)), hide.mul(grain.mul(0.7).add(0.65)), palm), hard, guard.max(strap));
+  m.userData.tint = tan ? [0.085, 0.06, 0.036] : [0.021, 0.023, 0.027];
   m.roughnessNode = mix(mix(float(0.95), grain.mul(0.2).add(0.74), palm), float(0.42), guard.max(strap));
   m.aoNode = viewAmbient;
   // Fabric thickness over the bare hand, more on the guard and strap.

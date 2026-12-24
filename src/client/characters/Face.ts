@@ -343,7 +343,9 @@ export class Face {
       const material = new MeshStandardNodeMaterial({ metalness: 0 });
       material.name = `face_${key}`;
       // Colour in RGB, roughness in A.
-      const t = texture(paint(read(skin), look, team), uv());
+      const picture = paint(read(skin), look, team);
+      material.userData.picture = picture;
+      const t = texture(picture, uv());
       material.colorNode = t.rgb;
       material.roughnessNode = t.a;
       cache.set(key, (c = { near: buildFace(look, true, head, neck), far: buildFace(look, false, head, neck), material }));

@@ -1,5 +1,5 @@
 import { isMapId, type MapId } from '../../shared/map/maps';
-import type { QualitySetting } from '../render/Stage';
+import type { QualitySetting } from '../render/Display';
 
 export interface Settings {
   name: string;
@@ -21,7 +21,7 @@ export const loadSettings = (): Settings => {
     const out = { ...DEFAULTS };
     if (typeof raw.name === 'string') out.name = raw.name.slice(0, 16);
     for (const k of ['sensitivity', 'fov', 'volume', 'difficulty'] as const) if (Number.isFinite(raw[k])) out[k] = raw[k] as number;
-    if (raw.quality === 'auto' || raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high' || raw.quality === 'ultra') out.quality = raw.quality;
+    if (raw.quality === 'auto' || raw.quality === 'fastest' || raw.quality === 'low' || raw.quality === 'medium' || raw.quality === 'high' || raw.quality === 'ultra') out.quality = raw.quality;
     if (isMapId(raw.map)) out.map = raw.map;
     return out;
   } catch {

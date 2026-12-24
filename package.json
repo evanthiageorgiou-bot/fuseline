@@ -9,6 +9,7 @@
     "node": ">=20.19"
   },
   "scripts": {
+    "flint": "node scripts/build-flint.mjs",
     "dev": "node scripts/dev.mjs",
     "dev:client": "vite",
     "dev:server": "tsx watch src/server/index.ts",

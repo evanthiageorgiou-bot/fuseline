@@ -6,7 +6,7 @@ import { Team } from '../../shared/types';
 import { HOME_SERVER, ONLINE } from '../net/server';
 import { accountCode, isAccountCode, loadCareer, setAccountCode } from '../app/Career';
 import { saveSettings, type Settings } from '../app/Settings';
-import type { QualitySetting } from '../render/Stage';
+import type { QualitySetting } from '../render/Display';
 import { h, setText } from './dom';
 import { TEAM_NAME } from './Hud';
 
@@ -274,7 +274,7 @@ export class Menu {
       const input = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(s[key]), input: () => { s[key] = Number(input.value); out.textContent = fmt(s[key]); commit(); } });
       return h('label', {}, h('span', {}, label, out), input);
     };
-    const q = h('select', { change: () => { s.quality = q.value as QualitySetting; commit(); } }, ...(['auto', 'low', 'medium', 'high', 'ultra'] as const).map((v) => h('option', { value: v, ...(v === s.quality ? { selected: '' } : {}) }, v[0].toUpperCase() + v.slice(1))));
+    const q = h('select', { change: () => { s.quality = q.value as QualitySetting; commit(); } }, ...(['auto', 'fastest', 'low', 'medium', 'high', 'ultra'] as const).map((v) => h('option', { value: v, ...(v === s.quality ? { selected: '' } : {}) }, v === 'fastest' ? 'Fastest (no graphics card)' : v[0].toUpperCase() + v.slice(1))));
     return h('div.grid', {},
       slider('Mouse sensitivity', 'sensitivity', 0.1, 4, 0.05, (v) => v.toFixed(2)),
       slider('Field of view (vertical)', 'fov', 60, 90, 1, (v) => `${v}°`),

@@ -5,10 +5,10 @@ import { dot, equirectUV, float, mix, mrt, normalView, pass, screenSize, screenU
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { MapDef } from '../../shared/map/schema';
+import type { Display, DisplayStats, QualitySetting } from './Display';
 import { SUN } from './LightBaker';
 
 export type Quality = 'minimum' | 'low' | 'medium' | 'high' | 'ultra';
-export type QualitySetting = 'auto' | Exclude<Quality, 'minimum'>;
 
 interface Preset {
   shadow: number;
@@ -32,7 +32,7 @@ const PRESETS: Record<Quality, Preset> = {
 const ORDER: Quality[] = ['minimum', 'low', 'medium', 'high', 'ultra'];
 
 /** Renderer, scene, sun, fog, post-processing and quality scaling. */
-export class Stage {
+export class Stage implements Display {
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(74, 1, 0.03, 260);
   readonly sun = new DirectionalLight();
@@ -48,6 +48,8 @@ export class Stage {
   /** Highest level auto mode may return to, lowered whenever a level proves too slow. */
   private ceiling = ORDER.length - 1;
   private calm = 0;
+  /** Called when automatic quality has nowhere left to go. */
+  tooSlow: () => void = () => {};
 
   private constructor(readonly renderer: WebGPURenderer) {}
 
@@ -77,7 +79,7 @@ export class Stage {
   setQuality(q: QualitySetting): void {
     this.auto = q === 'auto';
     this.ceiling = ORDER.length - 1;
-    this.apply(q === 'auto' ? 'medium' : q);
+    this.apply(q === 'auto' ? 'medium' : q === 'fastest' ? 'minimum' : q);
   }
 
   private apply(q: Quality): void {
@@ -149,6 +151,8 @@ export class Stage {
     const median = this.times.sort((a, b) => a - b)[25];
     this.times.length = 0;
     const i = ORDER.indexOf(this.quality);
+    // Even the lowest level is too slow here: use the other renderer from the next visit on.
+    if (median > 36 && i === 0) this.tooSlow();
     if (median > 20 && i > 0) {
       this.ceiling = i - 1;
       this.apply(ORDER[i - 1]);
@@ -191,6 +195,14 @@ export class Stage {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  loop(frame: () => void): void {
+    void this.renderer.setAnimationLoop(frame);
+  }
+  stats(): DisplayStats {
+    const { render, memory } = this.renderer.info;
+    return { draws: render.drawCalls, tris: render.triangles, note: `${memory.geometries} geometries   ${memory.textures} textures   ${this.quality} quality` };
   }
 
   render(): void {

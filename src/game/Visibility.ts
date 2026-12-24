@@ -139,7 +139,12 @@ export class Visibility {
     }
     if (e.k !== 'sound' && e.k !== 'shot') return e;
     if (e.k === 'sound' && !e.id) return near(e.pos) > AUDIBLE[e.s] ? null : e;
-    if (!unseen) return e;
+    if (!unseen) {
+      if (e.k !== 'shot') return e;
+      // A bullet that stops in an enemy this player cannot see would end exactly where that enemy stands.
+      const inside = [...this.match.players.values()].some((p) => Math.hypot(p.sim.x - e.end.x, p.sim.z - e.end.z) < 1 && !this.knows(me, p));
+      return inside ? { ...e, end: coarse(e.end) } : e;
+    }
     if (e.k === 'shot') {
       // Exact marks out of sight would show the line of fire, and two such lines cross at the shooter.
       const sees = (p: Vec3, n?: Vec3): boolean => {

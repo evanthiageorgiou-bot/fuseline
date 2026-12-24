@@ -6,6 +6,7 @@
 | `npm run test:play` | Two real browsers play a private match | about 1 minute |
 | `npm run test:play -- --map=drydock` | The same on the other map | about 1 minute |
 | `npm run test:play -- --full` | The same, to the end of the match | about 4 minutes |
+| `npm run test:play -- --engine=flint` | The same with the renderer for weak computers | about 1 minute |
 | `npm run build` | Type errors and the production build | seconds |
 
 Run all of them before a release. `npm test` also runs on GitHub before anything is published. `npm run test:play` does not, because it needs a graphics card.

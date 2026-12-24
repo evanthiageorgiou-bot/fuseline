@@ -61,7 +61,8 @@ export class Decals {
       const c = attribute('crop', 'vec4');
       const r = attribute('turn', 'vec2');
       const p = c.xy.add(uv().mul(c.zw)).sub(0.5);
-      const image = texture(paint(kind), vec2(p.x.mul(r.x).sub(p.y.mul(r.y)), p.x.mul(r.y).add(p.y.mul(r.x))).add(0.5));
+      const picture = paint(kind);
+      const image = texture(picture, vec2(p.x.mul(r.x).sub(p.y.mul(r.y)), p.x.mul(r.y).add(p.y.mul(r.x))).add(0.5));
       mat.colorNode = image.rgb;
       mat.opacityNode = image.a;
       const mesh = new InstancedMesh(geo, mat, cap);
@@ -70,6 +71,8 @@ export class Decals {
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.renderOrder = 2;
+      mesh.userData.flint = 'marks';
+      mesh.userData.picture = picture;
       scene.add(mesh);
       return { mesh, crop, turn, next: 0, cap };
     };

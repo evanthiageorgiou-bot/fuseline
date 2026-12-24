@@ -12,7 +12,7 @@ const AXES: Vec3[] = [v3(1, 0, 0), v3(-1, 0, 0), v3(0, 1, 0), v3(0, -1, 0), v3(0
  * blended by normal: enough to sit in shade like the walls do, without baking every vertex.
  */
 export class PropBatch {
-  private readonly parts = new Map<Material, BufferGeometry[]>();
+  readonly parts = new Map<Material, BufferGeometry[]>();
   constructor(private readonly baker: LightBaker) {}
 
   /** Stretches the model to `size`. Turns it a quarter if its long side disagrees; `repeat` tiles it along the long side instead of stretching. */

@@ -81,7 +81,13 @@ describe('everything the server sends', () => {
           const list = (m as { list?: GameEvent[] }).list ?? [m];
           for (const part of list) {
             kinds.add((part as GameEvent).k ?? 'snapshot');
+            // Everyone is told where a planted charge lies, and whoever planted it still stands there.
+            const charge = match.bomb.state === BombState.Planted ? match.bomb.pos : null;
             for (const at of points(part)) for (const e of unseen) {
+              if (charge && Math.hypot(at.x - charge.x, at.z - charge.z) < 0.001) continue;
+              // So is where the fallen lie, and anyone may walk over them.
+              const body = match.players.get((at as { id?: number }).id ?? 0);
+              if (body && body !== e && !body.alive) continue;
               // Rounded to whole metres is allowed; the real place is not.
               const rounded = Number.isInteger(at.x) && Number.isInteger(at.z);
               if (!rounded && Math.hypot(at.x - e.sim.x, at.z - e.sim.z) < 0.05) leaks.push(`${(part as GameEvent).k ?? 'snapshot'} at tick ${match.tick}`);
@@ -115,6 +121,19 @@ describe('everything the server sends', () => {
     expect(e.imp).toEqual([]);
     expect([e.o.x, e.o.z, e.end.x, e.end.z].every(Number.isInteger)).toBe(true);
     expect(m.visibility.filter(a, shot)).toEqual(shot);
+  });
+  it('does not show where a team-mate’s bullet stopped inside an enemy the player cannot see', () => {
+    const { m, a, b } = duel();
+    const mate = m.addHuman('c', Team.CT);
+    if (!mate) throw new Error('no slot');
+    m.visibility.knows = (me, target) => me !== b || target !== a;
+    const end = v3(a.sim.x + 0.21, a.sim.y + 1.2, a.sim.z - 0.17);
+    const shot: GameEvent = { k: 'shot', id: mate.id, w: WeaponId.Rifle, o: eyePos(mate.sim), end, imp: [] };
+    const e = m.visibility.filter(b, shot);
+    if (e?.k !== 'shot') throw new Error('no event');
+    expect([e.end.x, e.end.z].every(Number.isInteger)).toBe(true);
+    // Whoever can see that enemy gets the real thing.
+    expect(m.visibility.filter(mate, shot)).toEqual(shot);
   });
   it('does not give the exact bearing of an unseen killer', () => {
     const { m, a, b } = duel();

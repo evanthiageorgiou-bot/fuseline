@@ -46,6 +46,7 @@ export const toViewMaterial = (src: Material, finish: ViewFinish = 'plain'): Mes
     m.normalScale.copy(s.normalScale);
     m.aoNode = viewAmbient;
     if (finish !== 'plain') {
+      m.userData.tint = finish === 'grip' ? [0.62, 0.62, 0.62] : [0.8, 0.8, 0.8];
       const grip = finish === 'grip';
       if (s.map) m.colorNode = texture(s.map).rgb.mul(grip ? 0.62 : 0.8);
       if (s.roughnessMap) m.roughnessNode = texture(s.roughnessMap).g.mul(grip ? 0.35 : 0.5).add(grip ? 0.6 : 0.3).min(1);

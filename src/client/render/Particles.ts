@@ -116,6 +116,7 @@ class Billboards {
     this.mesh = new Mesh(this.geo, m);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = additive ? 20 : 10;
+    this.mesh.userData = { flint: additive ? 'glow' : 'puffs', picture: atlas };
   }
 
   emit(o: EmitOptions): void {
@@ -200,6 +201,7 @@ class Streaks {
     this.mesh = new Mesh(this.geo, m);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 21;
+    this.mesh.userData.flint = 'streaks';
   }
 
   add(from: Vec3, to: Vec3, color: readonly [number, number, number], width: number, speed: number, trail: number): void {
