@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2023"], "types": ["node"] },
+  "include": ["src/shared", "src/game", "src/server", "tests", "vite.config.ts", "vite.server.config.ts"]
+}

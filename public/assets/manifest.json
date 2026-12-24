@@ -1,0 +1,398 @@
+{
+  "version": 1,
+  "readme": "Every slot is optional. url: null means 'use the procedural fallback' and makes no request. A url that is missing or broken logs one warning and falls back. Paths are relative to this file. See README > Assets for conventions, sources and AI-generator notes.",
+  "environment": {
+    "hdr": {
+      "url": "sky/day.hdr",
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky"
+    }
+  },
+  "weapons": {
+    "rifle": {
+      "view": {
+        "url": "models/rifle.glb",
+        "node": "view",
+        "nodes": {
+          "muzzle": "muzzle",
+          "eject": "eject",
+          "magazine": "magazine",
+          "bolt": "bolt"
+        },
+        "grip": {
+          "right": [
+            0,
+            -0.045,
+            0.055
+          ],
+          "left": [
+            0,
+            0.03,
+            -0.2
+          ],
+          "sight": 0.112
+        },
+        "license": "CC0",
+        "source": "https://opengameart.org/content/m4a1-assault-rifle"
+      },
+      "world": {
+        "url": "models/rifle.glb",
+        "node": "world",
+        "nodes": {
+          "muzzle": "worldMuzzle"
+        },
+        "grip": {
+          "right": [
+            0,
+            -0.045,
+            0.055
+          ],
+          "left": [
+            0,
+            0.03,
+            -0.2
+          ],
+          "sight": 0.112
+        }
+      }
+    },
+    "smg": {
+      "view": {
+        "url": "models/smg.glb",
+        "node": "view",
+        "nodes": {
+          "muzzle": "muzzle",
+          "eject": "eject",
+          "magazine": "magazine",
+          "bolt": "bolt"
+        },
+        "grip": {
+          "right": [
+            0,
+            -0.04,
+            0.045
+          ],
+          "left": [
+            0,
+            -0.045,
+            -0.075
+          ],
+          "sight": 0.071
+        },
+        "license": "CC BY 4.0, Kutejnikov",
+        "source": "https://opengameart.org/content/submachine-gun-scorpion-inspired"
+      },
+      "world": {
+        "url": "models/smg.glb",
+        "node": "world",
+        "nodes": {
+          "muzzle": "worldMuzzle"
+        },
+        "grip": {
+          "right": [
+            0,
+            -0.04,
+            0.045
+          ],
+          "left": [
+            0,
+            -0.045,
+            -0.075
+          ],
+          "sight": 0.071
+        }
+      }
+    },
+    "pistol": {
+      "view": {
+        "url": "models/pistol.glb",
+        "node": "view",
+        "nodes": {
+          "muzzle": "muzzle",
+          "eject": "eject",
+          "magazine": "magazine",
+          "bolt": "bolt"
+        },
+        "grip": {
+          "right": [
+            0,
+            -0.035,
+            0.035
+          ],
+          "left": [
+            0,
+            -0.04,
+            0.03
+          ],
+          "sight": 0.037
+        },
+        "license": "CC0",
+        "source": "https://polyhaven.com/a/service_pistol"
+      },
+      "world": {
+        "url": "models/pistol.glb",
+        "node": "world",
+        "nodes": {
+          "muzzle": "worldMuzzle"
+        },
+        "grip": {
+          "right": [
+            0,
+            -0.035,
+            0.035
+          ],
+          "left": [
+            0,
+            -0.04,
+            0.03
+          ],
+          "sight": 0.037
+        }
+      }
+    },
+    "knife": {
+      "view": {
+        "url": "models/machete.glb",
+        "scale": 0.62,
+        "rotation": [
+          -90,
+          0,
+          0
+        ],
+        "offset": [
+          0,
+          0,
+          0.0
+        ],
+        "license": "CC0",
+        "source": "https://polyhaven.com/a/machete"
+      },
+      "world": {
+        "url": "models/machete.glb",
+        "scale": 0.62,
+        "rotation": [
+          -90,
+          0,
+          0
+        ],
+        "offset": [
+          0,
+          0,
+          0.0
+        ],
+        "license": "CC0",
+        "source": "https://polyhaven.com/a/machete"
+      }
+    },
+    "he": {
+      "view": {
+        "url": "models/mk2.glb",
+        "license": "CC0",
+        "source": "https://opengameart.org/content/mk2-grenade"
+      },
+      "world": {
+        "url": "models/mk2.glb",
+        "license": "CC0",
+        "source": "https://opengameart.org/content/mk2-grenade"
+      }
+    },
+    "flash": {
+      "view": {
+        "url": null
+      },
+      "world": {
+        "url": null
+      }
+    },
+    "smoke": {
+      "view": {
+        "url": null
+      },
+      "world": {
+        "url": null
+      }
+    },
+    "bomb": {
+      "view": {
+        "url": null
+      },
+      "world": {
+        "url": null
+      }
+    }
+  },
+  "hands": {
+    "right": {
+      "url": "models/hand_right.glb",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/@webxr-input-profiles/assets"
+    },
+    "left": {
+      "url": "models/hand_left.glb",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/@webxr-input-profiles/assets"
+    }
+  },
+  "characters": {
+    "T": {
+      "url": "models/soldier_t.glb",
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "retarget": true,
+      "license": "CC0",
+      "source": "https://grab3d.com/models/characters/soldier/"
+    },
+    "CT": {
+      "url": "models/soldier_ct.glb",
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "retarget": true,
+      "license": "CC0",
+      "source": "https://grab3d.com/models/characters/soldier/"
+    }
+  },
+  "props": {
+    "crate": {
+      "url": null,
+      "notes": "Built in code from the wood texture. Props are stretched to the collision block they replace."
+    },
+    "barrel": {
+      "url": "models/barrel.glb",
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/Barrel_01"
+    },
+    "car": {
+      "url": "models/car.glb",
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/covered_car"
+    },
+    "barrier": {
+      "url": "models/barrier.glb",
+      "repeat": true,
+      "solidHeight": 0.905,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/concrete_road_barrier_02"
+    },
+    "wall_lamp": {
+      "url": "models/wall_lamp.glb",
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/industrial_wall_lamp"
+    },
+    "shutter": {
+      "url": "models/shutter.glb",
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/rollershutter_door"
+    },
+    "utility_box": {
+      "url": "models/utility_box.glb",
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/utility_box_01"
+    },
+    "container": {
+      "url": null
+    },
+    "cart": {
+      "url": null
+    },
+    "truck_bed": {
+      "url": null
+    },
+    "truck_cab": {
+      "url": null
+    }
+  },
+  "textures": {
+    "plaster": {
+      "albedo": "textures/plaster_albedo.webp",
+      "normal": "textures/plaster_normal.webp",
+      "orm": "textures/plaster_orm.webp",
+      "tile": 3,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/white_plaster_02"
+    },
+    "brick": {
+      "albedo": "textures/brick_albedo.webp",
+      "normal": "textures/brick_normal.webp",
+      "orm": "textures/brick_orm.webp",
+      "tile": 2,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/castle_brick_02_red"
+    },
+    "concrete": {
+      "albedo": "textures/concrete_albedo.webp",
+      "normal": "textures/concrete_normal.webp",
+      "orm": "textures/concrete_orm.webp",
+      "tile": 3,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/concrete_wall_007"
+    },
+    "paving": {
+      "albedo": "textures/paving_albedo.webp",
+      "normal": "textures/paving_normal.webp",
+      "orm": "textures/paving_orm.webp",
+      "tile": 2.6,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/cobblestone_floor_08"
+    },
+    "tile": {
+      "albedo": "textures/tile_albedo.webp",
+      "normal": "textures/tile_normal.webp",
+      "orm": "textures/tile_orm.webp",
+      "tile": 2.4,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/precast_stone_paving"
+    },
+    "wood": {
+      "albedo": "textures/wood_albedo.webp",
+      "normal": "textures/wood_normal.webp",
+      "orm": "textures/wood_orm.webp",
+      "tile": 1.6,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/brown_planks_03"
+    },
+    "corrugated": {
+      "albedo": "textures/corrugated_albedo.webp",
+      "normal": "textures/corrugated_normal.webp",
+      "orm": "textures/corrugated_orm.webp",
+      "tile": 2,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/corrugated_iron_02"
+    },
+    "salt": {
+      "albedo": "textures/salt_albedo.webp",
+      "normal": "textures/salt_normal.webp",
+      "orm": "textures/salt_orm.webp",
+      "tile": 2,
+      "license": "CC0",
+      "source": "https://polyhaven.com/a/snow_02"
+    }
+  },
+  "sounds": {
+    "rifle.fire": null,
+    "smg.fire": null,
+    "pistol.fire": null,
+    "reload": null,
+    "draw": null,
+    "step.hard": null,
+    "step.wood": null,
+    "step.metal": null,
+    "step.soft": null,
+    "explosion": null,
+    "flashbang": null,
+    "smoke": null,
+    "bomb.beep": null,
+    "hit": null,
+    "headshot": null
+  },
+  "face": {
+    "url": "textures/face.webp",
+    "license": "CC0",
+    "source": "https://grab3d.com/models/characters/soldier/"
+  }
+}
