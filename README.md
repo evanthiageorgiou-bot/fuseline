@@ -2,6 +2,8 @@
 
 A tactical 5v5 FPS vertical slice for the browser. TypeScript, Three.js (WebGPU with a WebGL2 fallback), Rapier, and an authoritative 64 Hz Node server.
 
+**[Play it in your browser](https://evanthiageorgiou-bot.github.io/fuseline/)** against bots. It needs a mouse and keyboard.
+
 ![Main menu](docs/menu.jpg)
 
 | Buying in warmup | A live round |
@@ -32,6 +34,10 @@ Then open http://localhost:5173. **Play offline with bots** needs no server. **J
 
 Server environment variables: `PORT` (8080), `HOST` (0.0.0.0), `TEAM_SIZE` (1 to 5), `BOTS=0` to disable bots, `BOT_DIFFICULTY` (0 to 1), `STATIC_DIR`.
 URL parameters: `?webgl` forces WebGL2, `?debug` opens the performance overlay, `?manifest=name.json` loads another manifest from `public/assets/`.
+
+### Hosting
+
+Every push to `main` runs the tests and publishes the client to GitHub Pages (`.github/workflows/pages.yml`). Pages only serves files, so that build (`STATIC_HOST=1 npm run build`) leaves out **Join a server**. For online matches, host the Node server (`npm run build`, then `npm start`) somewhere that supports WebSockets.
 
 ## Controls
 

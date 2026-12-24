@@ -16,6 +16,9 @@ export interface MenuActions {
 }
 const defaultServer = (): string => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
+/** Set at build time in vite.config.ts. */
+declare const __STATIC_HOST__: boolean;
+
 type Page = 'bots' | 'server' | 'settings' | 'controls' | 'credits';
 const PAGES: Record<Page, string> = { bots: 'Play with bots', server: 'Join a server', settings: 'Settings', controls: 'Controls', credits: 'Credits' };
 const SIDES: Array<[Team, string, string]> = [
@@ -84,7 +87,7 @@ export class Menu {
     const item = (p: Page): HTMLElement => h('button', { type: 'button', ...(p === page ? { 'aria-current': 'page' } : {}), click: () => { this.say(''); this.open(p); this.nav.querySelector<HTMLElement>('[aria-current]')?.focus(); } }, PAGES[p]);
     this.nav.replaceChildren(...(this.inGame
       ? [h('button.go', { type: 'button', click: () => this.on.resume() }, 'Resume'), item('settings'), item('controls'), item('credits'), h('button', { type: 'button', click: () => this.on.leave() }, 'Leave match')]
-      : (Object.keys(PAGES) as Page[]).map(item)));
+      : (Object.keys(PAGES) as Page[]).filter((p) => p !== 'server' || !__STATIC_HOST__).map(item)));
     const playing = page === 'bots' || page === 'server';
     this.dock.hidden = !playing;
     this.page.hidden = playing;
