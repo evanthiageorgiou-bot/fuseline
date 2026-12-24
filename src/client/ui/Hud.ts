@@ -100,6 +100,8 @@ export class Hud {
   /** Longest time left seen in this phase: the full length of the fuse. */
   private span = { phase: -1, round: -1, left: 1 };
   private killedBy = '';
+  private readonly tally = h('div.tally');
+  private tallyTimer = 0;
 
   constructor(private readonly root: HTMLElement, map: MapDef) {
     this.radar = new Radar(map);
@@ -113,7 +115,7 @@ export class Hud {
       this.blind, this.vignette, this.hurtLayer, this.tags, this.cross, this.marker,
       h('div.topleft', {}, this.radar.el, this.place, this.money),
       h('div.top', {}, this.squadT, h('div.plate', {}, this.scoreT, this.clock, this.scoreCT, this.fuse), this.squadCT),
-      this.feed, this.vitals, this.ammo, this.prompt, this.progress, this.board, this.confirm, this.spectate, this.banner, this.xp, this.buy,
+      this.feed, this.vitals, this.ammo, this.prompt, this.progress, this.board, this.confirm, this.spectate, this.banner, this.xp, this.tally, this.buy,
     );
   }
 
@@ -156,7 +158,7 @@ export class Hud {
       this.renderSlots(s.sim.owned, s.sim.active, s.sim.nades);
       this.renderMoney(s.money);
     } else if (f.me) this.renderMoney(f.me.money);
-    setText(this.place, f.place.replace('CT Spawn', `${TEAM_NAME[Team.CT]} spawn`).replace('T Spawn', `${TEAM_NAME[Team.T]} spawn`));
+    setText(this.place, f.place.replace('CT Spawn', `${TEAM_NAME[Team.CT]} spawn`).replace('CT Mid', `${TEAM_NAME[Team.CT]} mid`).replace('T Yard', `${TEAM_NAME[Team.T]} yard`).replace('T Spawn', `${TEAM_NAME[Team.T]} spawn`));
 
     // Crosshair gap tracks the real cone of fire.
     const show = alive && f.ads < 0.6 && !f.showBoard;
@@ -285,7 +287,7 @@ export class Hud {
         h('table', {},
           h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'Level'), h('th', {}, 'Kills'), h('th', {}, 'Deaths'), h('th', {}, 'Money'), h('th', {}, 'Ping'))),
           h('tbody', {}, ...f.roster.filter((r) => r.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((r) => {
-            const tr = h('tr', {}, h('td', {}, ...(f.aliveIds.has(r.id) ? [] : [glyph('skull', 'Out')]), r.name), h('td', {}, r.bot ? '' : String(r.level)), h('td', {}, String(r.kills)), h('td', {}, String(r.deaths)), h('td', {}, f.me?.team === team ? dollars(r.money) : ''), h('td', {}, r.bot ? 'Bot' : `${r.ping} ms`));
+            const tr = h('tr', {}, h('td', {}, ...(f.aliveIds.has(r.id) ? [] : [glyph('skull', 'Out')]), r.name), h('td', {}, r.bot ? '' : String(r.level)), h('td', {}, String(r.kills)), h('td', {}, String(r.deaths)), h('td', {}, f.me?.team === team ? dollars(r.money) : ''), h('td', {}, r.bot ? 'Bot' : r.away ? 'Away' : `${r.ping} ms`));
             setClass(tr, 'you', r.id === f.me?.id);
             setClass(tr, 'out', !f.aliveIds.has(r.id));
             return tr;
@@ -321,6 +323,18 @@ export class Hud {
     this.marker.className = `marker${head ? ' head' : ''}${kill ? ' kill' : ''}`;
     void this.marker.offsetWidth;
     this.marker.classList.add('show');
+  }
+  /** What passed between you and each enemy this round. An empty list hides it. */
+  report(rows: Array<{ name: string; dealt: number; hits: number; taken: number; hitsTaken: number }>): void {
+    const cell = (dmg: number, n: number): HTMLElement => h('td', {}, n ? `${dmg} in ${n}` : '0');
+    setClass(this.tally, 'show', rows.length > 0);
+    if (rows.length) {
+      this.tally.replaceChildren(h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Damage'), h('th', {}, 'Given'), h('th', {}, 'Taken'))),
+        h('tbody', {}, ...rows.sort((a, b) => b.dealt + b.taken - a.dealt - a.taken).map((r) => h('tr', {}, h('td', {}, r.name), cell(r.dealt, r.hits), cell(r.taken, r.hitsTaken))))));
+    }
+    clearTimeout(this.tallyTimer);
+    this.tallyTimer = window.setTimeout(() => setClass(this.tally, 'show', false), 9000);
   }
   /** `angle` is clockwise from straight ahead. */
   hurt(angle: number, dmg: number): void {

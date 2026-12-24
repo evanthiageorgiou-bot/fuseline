@@ -314,6 +314,9 @@ export class GameClient {
         hud.hurt(-wrapAngle(yawTo(eye, e.from) - this.input.yaw), e.dmg);
         audio.hurt();
         return;
+      case 'report':
+        hud.report(e.rows.map((r) => ({ ...r, name: session.roster.get(r.id)?.name ?? '' })));
+        return;
       case 'blind': {
         this.blindUntil = e.until;
         const s = (e.until - session.interp.serverTick(performance.now())) / TICK_RATE;
@@ -348,6 +351,7 @@ export class GameClient {
       this.deathDirs.clear();
       this.blindUntil = 0;
       hud.buyOpen = true;
+      hud.report([]);
       hud.announce(`Round ${this.session.latest ? this.session.latest.round + (this.session.latest.phase === Phase.Buy ? 0 : 1) : 1}`, this.team === Team.T ? 'Plant the charge at A or B' : 'Defend both sites', this.team, 3);
       audio.cue('start');
     } else if (phase === Phase.RoundEnd || phase === Phase.MatchEnd) {

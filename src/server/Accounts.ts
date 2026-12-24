@@ -38,7 +38,7 @@ export class Accounts {
     return {
       profile,
       save: () => {
-        if (!profile.xp && !profile.deaths) return;
+        if (!profile.xp && !profile.deaths && !profile.matches) return;
         this.all.set(id, profile);
         this.timer ??= setTimeout(() => this.flush(), 2000);
       },

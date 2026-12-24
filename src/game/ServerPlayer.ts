@@ -8,6 +8,8 @@ export interface ServerPlayer {
   name: string;
   team: Team;
   brain: BotBrain | null;
+  /** A person who lost their connection and may be back. `brain` stands in for them meanwhile. */
+  away: boolean;
   sim: PlayerSim;
   yaw: number;
   pitch: number;
@@ -40,7 +42,7 @@ export interface ServerPlayer {
 }
 
 export const createPlayer = (id: number, name: string, team: Team): ServerPlayer => ({
-  id, name, team, brain: null, sim: createSim(), yaw: 0, pitch: 0, alive: false, hp: 0, armor: 0, helmet: false, kit: false,
+  id, name, team, brain: null, away: false, sim: createSim(), yaw: 0, pitch: 0, alive: false, hp: 0, armor: 0, helmet: false, kit: false,
   money: ECONOMY.start, kills: 0, deaths: 0, ping: 0, level: 0, queue: [], received: 0, ack: 0, budget: 4, starved: 0, buttons: 0, busy: 0,
   blindUntil: 0, respawnAt: 0, spreadKey: id, viewLag: -1,
 });

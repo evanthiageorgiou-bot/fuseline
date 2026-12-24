@@ -9,7 +9,10 @@ export interface Transport {
   sendMsg(m: ClientMsg): void;
   onBinary: (d: Uint8Array) => void;
   onMsg: (m: ServerMsg) => void;
-  onClose: (why: string) => void;
+  /** `final` means the server ended it on purpose, so there is nothing to go back to. */
+  onClose: (why: string, final: boolean) => void;
+  /** The other side has gone silent: give up on this connection, as if it had closed. */
+  drop?(): void;
   /** Only the offline host can stop time. */
   setPaused(on: boolean): void;
   close(): void;
@@ -27,13 +30,20 @@ export class SocketTransport implements Transport {
       if (typeof e.data === 'string') this.onMsg(JSON.parse(e.data) as ServerMsg);
       else this.onBinary(new Uint8Array(e.data));
     };
-    ws.onclose = () => {
-      if (!this.closed) this.onClose('Lost connection to the server.');
-    };
+    ws.onclose = (e) => this.ended(e.code === 1008);
+  }
+  private ended(final: boolean): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.onClose(final ? 'The server closed the connection.' : 'Lost connection to the server.', final);
+  }
+  drop(): void {
+    this.ws.close();
+    this.ended(false);
   }
   static connect(url: string): Promise<SocketTransport> {
     return new Promise((resolve, reject) => {
-      const fail = (): void => reject(new Error(`No server answered at ${url}. Start one with "npm run dev:server", or play offline.`));
+      const fail = (): void => reject(new Error(`No server answered at ${url}. Check the address, or play with bots.`));
       let ws: WebSocket;
       try {
         ws = new WebSocket(url);
@@ -65,6 +75,7 @@ export class SocketTransport implements Transport {
   setPaused(): void {}
   close(): void {
     this.closed = true;
+    this.sendMsg({ t: 'leave' });
     this.ws.close();
   }
 }

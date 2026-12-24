@@ -14,7 +14,7 @@ export const REWIND_SLACK = 6;
 /** Command budget: how many late commands a client may burst through at once. */
 export const MAX_CMD_BURST = 12;
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const DEFAULT_PORT = 8080;
 export const MAX_PLAYERS = 10;
 

@@ -149,7 +149,7 @@ kbd { font: inherit; }
 
 .confirm { left: 50%; top: 61%; display: flex; align-items: center; gap: 9px; transform: translateX(-50%); font-size: 23px; font-weight: 600; opacity: 0; transition: opacity 0.3s; }
 .confirm .glyph { color: var(--bad); font-size: 26px; }
-.board.open ~ :is(.confirm, .buy, .banner, .xp, .spectate) { visibility: hidden; }
+.board.open ~ :is(.confirm, .buy, .banner, .xp, .tally, .spectate) { visibility: hidden; }
 .confirm.show { opacity: 1; animation: stamp 0.18s ease-out; }
 @keyframes stamp { from { opacity: 0; scale: 1.3; } }
 .prompt { left: 50%; bottom: 25%; transform: translateX(-50%); font-size: 21px; font-weight: 500; background: var(--slab); padding: 3px 14px 5px; }
@@ -163,6 +163,13 @@ kbd { font: inherit; }
 .banner strong { display: block; font-size: 58px; font-weight: 800; line-height: 1; color: var(--c); }
 .banner span { font-size: 23px; font-weight: 500; }
 
+.tally { left: 28px; bottom: 116px; padding: 10px 16px 12px; background: var(--slab); opacity: 0; transition: opacity 0.25s; }
+.tally.show { opacity: 1; }
+.tally table { border-collapse: collapse; font-size: 18px; line-height: 1.4; }
+.tally th { font-weight: 500; color: var(--dim); text-align: right; }
+.tally td { text-align: right; font-variant-numeric: tabular-nums; }
+.tally :is(th, td) + :is(th, td) { padding-left: 20px; }
+.tally :is(th, td):first-child { text-align: left; }
 .xp { left: 50%; top: calc(17% + 104px); transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity 0.25s; }
 .xp.show { opacity: 1; }
 .xp b { display: block; font-size: 25px; font-weight: 600; color: var(--amber); }
@@ -257,8 +264,23 @@ kbd { font: inherit; }
 #menu .record .bar i { background: var(--amber); }
 #menu .identity { display: grid; gap: 12px; }
 #menu .identity div { display: flex; gap: 8px; }
-#menu .identity button { font: inherit; font-size: 19px; font-weight: 600; height: 42px; padding: 0 16px; color: var(--salt); background: rgb(243 239 230 / 0.12); border: 0; border-radius: 3px; cursor: pointer; }
-#menu .identity button:hover { background: rgb(243 239 230 / 0.2); }
+#menu .identity button, #menu .lobby button:not(.start), #menu .second { font: inherit; font-size: 19px; font-weight: 600; height: 42px; padding: 0 16px; color: var(--salt); background: rgb(243 239 230 / 0.12); border: 0; border-radius: 3px; cursor: pointer; }
+#menu .identity button:hover, #menu .lobby button:not(.start):hover, #menu .second:hover { background: rgb(243 239 230 / 0.2); }
+#menu .lobby { display: grid; gap: 22px; }
+#menu .invite { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+#menu .invite p { margin: 0; font-size: 22px; color: var(--dim); }
+#menu .invite b { font-size: 38px; font-weight: 800; letter-spacing: 0.06em; color: var(--salt); vertical-align: -4px; margin-left: 6px; }
+#menu .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+#menu .team { --c: var(--t); display: grid; grid-template-rows: auto 1fr auto; gap: 8px; padding: 12px 16px 16px; background: rgb(243 239 230 / 0.06); border-top: 4px solid var(--c); border-radius: 3px; min-height: 236px; }
+#menu .team[data-team="2"] { --c: var(--ct); }
+#menu .team h3 { margin: 0; color: var(--c); }
+#menu .team ul { list-style: none; margin: 0; padding: 0; font-size: 21px; line-height: 1.45; }
+#menu .team li { display: flex; justify-content: space-between; gap: 10px; }
+#menu .team li.me { font-weight: 700; }
+#menu .team li span, #menu .team li.bots { color: var(--dim); font-weight: 400; }
+#menu .launch { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: end; }
+#menu .launch .note { margin: 0; align-self: center; }
+#menu .second { height: 48px; }
 #menu .load { height: 8px; background: rgb(243 239 230 / 0.12); }
 #menu .load i { display: block; height: 100%; width: 0; background: var(--salt); transition: width 0.15s; }
 
@@ -282,6 +304,8 @@ kbd { font: inherit; }
 #menu .start { font: inherit; font-size: 25px; font-weight: 800; height: 48px; padding: 0 26px; color: #10171a; background: var(--accent); border: 0; border-radius: 3px; cursor: pointer; white-space: nowrap; }
 #menu .start:hover { filter: brightness(1.12); }
 #menu .dock form.three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+#menu .dock form.friends { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto auto; }
+#menu .code input { text-transform: uppercase; }
 #menu .about { align-self: center; max-width: 60ch; line-height: 1.3; }
 #menu .rules { grid-column: 1 / -1; color: var(--dim); font-size: 17px; }
 #menu :focus-visible { outline: 2px solid var(--salt); outline-offset: 3px; }
@@ -296,7 +320,11 @@ kbd { font: inherit; }
   #menu nav { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 16px 0; }
   #menu nav button { font-size: 23px; }
   #menu .page { margin: 0 var(--pad) 20px; }
-  #menu .dock form, #menu .dock form.three { grid-template-columns: 1fr 1fr; }
+  #menu .dock form, #menu .dock form:is(.three, .friends) { grid-template-columns: 1fr 1fr; }
+  #menu .teams { grid-template-columns: 1fr; }
+  #menu .team { min-height: 0; }
+  #menu .launch { grid-template-columns: 1fr 1fr; }
+  #menu .launch label { grid-column: 1 / -1; }
   #menu .dock form.three .name { grid-column: 1 / -1; }
   #menu .address { order: 1; }
   #menu .address, #menu .start { grid-column: 1 / -1; }
@@ -307,10 +335,10 @@ kbd { font: inherit; }
 
 /* Same proportions on large screens as at 720p. */
 @media (min-width: 1700px) and (min-height: 900px) {
-  #hud > :is(.topleft, .top, .feed, .vitals, .ammo, .buy, .board, .banner, .xp, .confirm, .prompt, .progress, .spectate) { zoom: 1.3; }
+  #hud > :is(.topleft, .top, .feed, .vitals, .ammo, .buy, .board, .banner, .xp, .tally, .confirm, .prompt, .progress, .spectate) { zoom: 1.3; }
 }
 @media (min-width: 2400px) and (min-height: 1300px) {
-  #hud > :is(.topleft, .top, .feed, .vitals, .ammo, .buy, .board, .banner, .xp, .confirm, .prompt, .progress, .spectate) { zoom: 1.75; }
+  #hud > :is(.topleft, .top, .feed, .vitals, .ammo, .buy, .board, .banner, .xp, .tally, .confirm, .prompt, .progress, .spectate) { zoom: 1.75; }
 }
 @media (max-height: 640px), (max-width: 1100px) {
   #hud { --edge: 12px; }

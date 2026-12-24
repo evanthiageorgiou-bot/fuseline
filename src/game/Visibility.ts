@@ -13,6 +13,8 @@ const RECHECK = SNAPSHOT_EVERY * 4;
 const HIDDEN_RECHECK = SNAPSHOT_EVERY * 2;
 /** Base time to look ahead, covering interpolation. The player's latency is added to it. */
 const LEAD = 0.2;
+/** Share of a smoke cloud's radius that is certainly opaque. */
+const SMOKE_CORE = 0.6;
 /** Furthest a sidestep is assumed to reach while a packet is on its way. */
 const STEP = 0.9;
 
@@ -21,7 +23,7 @@ const AUDIBLE: Record<NetSound, number> = {
   step: 24, jump: 18, land: 26, reload: 22, draw: 16, dry: 12, bounce: 40, plant: 40, defuse: 40, swing: 18,
 };
 /** Unseen sources are placed to the nearest metre: enough to hear a direction, too coarse to aim at. */
-const coarse = (p: Vec3): Vec3 => v3(Math.round(p.x), p.y, Math.round(p.z));
+export const coarse = (p: Vec3): Vec3 => v3(Math.round(p.x), p.y, Math.round(p.z));
 
 /**
  * Decides what each player is allowed to know. Whatever this leaves out never reaches the client, so a modified
@@ -71,18 +73,28 @@ export class Visibility {
     return [v3(x + sx * 0.4, chest, z + sz * 0.4), v3(x - sx * 0.4, chest, z - sz * 0.4), v3(x, y + 0.15, z), v3(x, y + bodyHeight(duck), z)];
   }
 
+  /** Clear of walls, and not through the thick of a smoke cloud. */
+  private sees(a: Vec3, b: Vec3): boolean {
+    return !this.match.grenades.smokeBlocks(a, b, SMOKE_CORE) && this.match.phys.lineOfSight(a, b);
+  }
+  /** A grenade in the air points back to whoever threw it, so it is only sent to people who can see it, or whose side threw it. */
+  seesGrenade(me: ServerPlayer, g: Vec3 & { team: Team }): boolean {
+    if (g.team === me.team) return true;
+    const viewers = this.viewers(me);
+    return !viewers.length || viewers.some((v) => this.match.phys.lineOfSight(eyePos(v.sim), g));
+  }
+
   /** True when either of two enemies can see the other, or may be able to very soon. */
   private inView(a: ServerPlayer, b: ServerPlayer): boolean {
-    const { phys } = this.match;
     const [ea, eb] = [eyePos(a.sim), eyePos(b.sim)];
-    if (phys.lineOfSight(ea, eb)) return true;
+    if (this.sees(ea, eb)) return true;
     // Sideways, as seen along the line between the two.
     const l = Math.hypot(eb.x - ea.x, eb.z - ea.z) || 1;
     const [sx, sz] = [-(eb.z - ea.z) / l, (eb.x - ea.x) / l];
     const [as, bs] = [this.eyes(a, sx, sz), this.eyes(b, sx, sz)];
-    return as.some((p) => bs.some((q) => phys.lineOfSight(p, q)))
-      || Visibility.body(b, sx, sz).some((q) => phys.lineOfSight(ea, q) || phys.lineOfSight(as[1], q))
-      || Visibility.body(a, sx, sz).some((q) => phys.lineOfSight(eb, q) || phys.lineOfSight(bs[1], q));
+    return as.some((p) => bs.some((q) => this.sees(p, q)))
+      || Visibility.body(b, sx, sz).some((q) => this.sees(ea, q) || this.sees(as[1], q))
+      || Visibility.body(a, sx, sz).some((q) => this.sees(eb, q) || this.sees(bs[1], q));
   }
 
   /** True when `me` may be told where this enemy is right now. */
@@ -111,6 +123,14 @@ export class Visibility {
   /** The version of an event this player may receive, or null for none. */
   filter(me: ServerPlayer, e: GameEvent): GameEvent | null {
     if (e.k === 'bomb') return me.team === Team.CT && (e.state === BombState.Dropped || e.state === BombState.Carried) ? null : e;
+    const source = this.match.players.get(e.k === 'kill' ? e.killer : e.k === 'sound' || e.k === 'shot' ? e.id : 0);
+    const unseen = source !== undefined && source.team !== me.team && !this.knows(me, source);
+    if (e.k === 'kill') {
+      if (!unseen) return e;
+      // Together with the place of the body, the exact direction would be a line to the killer. A quarter turn is enough for the fall.
+      const alongX = Math.abs(e.dir.x) > Math.abs(e.dir.z);
+      return { ...e, dir: v3(alongX ? Math.sign(e.dir.x) : 0, 0, alongX ? 0 : Math.sign(e.dir.z) || 1) };
+    }
     const near = (p: Vec3): number => Math.min(Infinity, ...this.viewers(me).map((v) => dist(eyePos(v.sim), p)));
     if (e.k === 'blood') {
       const at = v3(e.pos.x, e.pos.y + 0.05, e.pos.z);
@@ -118,9 +138,17 @@ export class Visibility {
       return !viewers.length || viewers.some((v) => this.match.phys.lineOfSight(eyePos(v.sim), at)) ? e : null;
     }
     if (e.k !== 'sound' && e.k !== 'shot') return e;
-    const source = this.match.players.get(e.id);
-    if (!source || source.team === me.team || this.knows(me, source)) return e;
-    if (e.k === 'shot') return { ...e, o: coarse(e.o) };
+    if (e.k === 'sound' && !e.id) return near(e.pos) > AUDIBLE[e.s] ? null : e;
+    if (!unseen) return e;
+    if (e.k === 'shot') {
+      // Exact marks out of sight would show the line of fire, and two such lines cross at the shooter.
+      const sees = (p: Vec3, n?: Vec3): boolean => {
+        const at = n ? v3(p.x + n.x * 0.05, p.y + n.y * 0.05, p.z + n.z * 0.05) : p;
+        return this.viewers(me).some((v) => this.match.phys.lineOfSight(eyePos(v.sim), at));
+      };
+      const imp = e.imp.filter(([p, n]) => sees(p, n));
+      return { ...e, id: 0, o: coarse(e.o), end: imp.some(([p]) => dist(p, e.end) < 0.01) ? e.end : coarse(e.end), imp };
+    }
     return near(e.pos) > AUDIBLE[e.s] ? null : { ...e, id: 0, pos: coarse(e.pos) };
   }
 }

@@ -29,6 +29,44 @@ const duel = (hiddenSpread = false) => {
 };
 
 describe('what a client is told', () => {
+  /** Two enemies facing each other in the open, 8 m apart. */
+  const face = () => {
+    const d = duel();
+    Object.assign(d.a.sim, { x: -4, y: 0.02, z: 28, vx: 0, vz: 0 });
+    Object.assign(d.b.sim, { x: 4, y: 0.02, z: 28, vx: 0, vz: 0 });
+    return d;
+  };
+  it('leaves out an enemy behind a full smoke cloud', () => {
+    const run = (smoke: boolean): boolean => {
+      const { m, a, b } = face();
+      if (smoke) m.grenades.smokes.push({ pos: v3(0, 0.5, 28), start: m.tick - 200, until: m.tick + 600 } as never);
+      m.step();
+      return m.snapshotFor(a.id).players.some((p) => p.id === b.id);
+    };
+    expect(run(false)).toBe(true);
+    expect(run(true)).toBe(false);
+  });
+  it('shows a grenade in the air to the side that threw it, and to enemies only in plain sight', () => {
+    const { m, a, b } = duel();
+    m.grenades.throw(a, WeaponId.HE, eyePos(a.sim), v3(0, 1, 0));
+    m.step();
+    expect(m.snapshotFor(a.id).projectiles).toHaveLength(1);
+    expect(m.snapshotFor(b.id).projectiles).toHaveLength(0);
+  });
+  it('reports damage only to those concerned, and only after death or the round', () => {
+    const { m, a, b } = face();
+    const dir = v3(1, 0, 0);
+    m.drainEvents();
+    m.damage(b, a, 30, 'legs', WeaponId.Rifle, dir, false);
+    m.damage(a, b, 20, 'legs', WeaponId.Rifle, v3(-1, 0, 0), false);
+    const early = m.drainEvents();
+    expect([...early.direct.values()].flat().some((e) => e.k === 'report')).toBe(false);
+    m.damage(b, a, 500, 'legs', WeaponId.Rifle, dir, false);
+    const late = m.drainEvents();
+    expect(late.all.some((e) => e.k === 'report')).toBe(false);
+    expect(late.direct.get(b.id)?.find((e) => e.k === 'report')).toEqual({ k: 'report', rows: [{ id: a.id, dealt: 20, hits: 1, taken: 100, hitsTaken: 2 }] });
+    expect(late.direct.get(a.id)?.some((e) => e.k === 'report')).toBe(false);
+  });
   it('leaves out enemies behind walls, but still says they are alive', () => {
     const { m, a, b } = duel();
     const s = m.snapshotFor(a.id);

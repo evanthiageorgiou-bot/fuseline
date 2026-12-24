@@ -63,7 +63,8 @@ k.crate(28.8, 13, 1.4);
 k.crate(28.9, 14.5, 1.2, 0, 0.15);
 k.barrel(23, 17);
 k.crate(32.8, -3.8, 1.5);
-k.crate(27, -9.5, 1.4, 0, 0.1);
+// Breaks the view from the doorway into the site: attackers have to come round one side or the other.
+k.put('metal', 26.6, -8.5, 5, 2.4, 2.3, { prop: 'container' });
 k.put('metal', 33, -10.5, 1.4, 1.3, 3.2, { prop: 'cart' });
 // --- Mid: wallbangable wooden doors, crates ----------------------------------------------------------------------
 k.put('wood', -1.35, -10.4, 1.3, 2.8, 0.12);
@@ -76,7 +77,8 @@ k.crate(4.8, 8.6, 1.5);
 k.barrel(3.6, 9.1);
 k.put('concrete', 0, 14, 3.4, 1.05, 0.5, { prop: 'barrier' });
 k.crate(-4.8, 15.8, 1.4, 0, 0.1);
-k.put('concrete', 0, -15.5, 2.6, 1.1, 0.5, { prop: 'barrier' });
+// Tall enough to stop the two spawns seeing each other through the gap between the doors.
+k.put('plaster', 0, -15.5, 3.4, 2.6, 0.5);
 k.crate(4.9, -20, 1.4);
 // --- B: tunnels, ladder deck, truck --------------------------------------------------------------------------------
 k.put('concrete', -25, 3, 6.4, 0.4, 36, { y: 3.2 });
@@ -85,6 +87,8 @@ k.crate(-23, 10, 1.3);
 k.crate(-27, -6, 1.3, 0, 0.1);
 k.crate(-27.2, -4.6, 1.1);
 k.crate(-12, 4, 1.2);
+// Half a wall across the tunnel, on the other side from the boards at its mouth, so nobody sees its whole length.
+k.put('plaster', -23.35, -9, 2.7, 3.2, 0.4);
 k.put('concrete', -31, -33.3, 6, 3, 3.4);
 k.put('plaster', -28.2, -32.1, 0.25, 0.9, 1, { y: 3 });
 k.crate(-25, -25.5, 1.7);

@@ -32,7 +32,10 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build
-        env: { STATIC_HOST: '1' }
+        env:
+          STATIC_HOST: '1'
+          # Set the repository variable GAME_SERVER (wss://your-server/ws) to switch online play on.
+          GAME_SERVER: ${{ vars.GAME_SERVER }}
       - uses: actions/upload-pages-artifact@v5
         with: { path: dist }
 

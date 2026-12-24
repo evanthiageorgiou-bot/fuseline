@@ -10,7 +10,7 @@ A tactical 5v5 FPS vertical slice for the browser. TypeScript, Three.js (WebGPU 
 |---|---|
 | ![Buy menu](docs/buy.jpg) | ![Match view](docs/match.jpg) |
 
-## Run it
+## Installation
 
 Needs Node 20.19 or newer (tested on 22).
 
@@ -18,19 +18,24 @@ Needs Node 20.19 or newer (tested on 22).
 npm install
 ```
 
+## Development
+
 ```bash
 npm run dev
 ```
 
-Then open http://localhost:5173. **Play with bots** needs no server. **Play online** finds a match on the Node server that `dev` also starts.
+Then open http://localhost:5173. **Play with bots** needs no server. **Play online** finds a match on the Node server that `dev` also starts, and **Play with friends** opens a private lobby there.
 
 | Task | npm | pnpm |
 |---|---|---|
 | Install | `npm install` | `pnpm install` |
 | Client and server with reload | `npm run dev` | `pnpm dev` |
 | Tests | `npm test` | `pnpm test` |
+| Two browsers play a match | `npm run test:play` | `pnpm test:play` |
 | Typecheck and production build | `npm run build` | `pnpm build` |
 | Serve the production build (port 8080) | `npm start` | `pnpm start` |
+
+[docs/TESTING.md](docs/TESTING.md) describes the tests and a plan for trying the game with people.
 
 Server environment variables:
 
@@ -41,17 +46,75 @@ Server environment variables:
 | `BOTS`, `BOT_DIFFICULTY` | on | `BOTS=0` turns bots off; difficulty is 0 to 1 |
 | `QUEUE_WAIT` | 15 | Seconds to look for people before bots fill the empty places |
 | `MAX_MATCHES` | 6 | Matches running at once |
-| `MAX_PER_ADDRESS` | 10 | Connections from one IP address |
-| `TRUST_PROXY` | off | Set to 1 behind a reverse proxy, so that limit sees real addresses |
-| `ALLOWED_ORIGINS` | any | Websites allowed to connect, separated by commas |
+| `MAX_CONNECTIONS` | 200 | Open connections altogether |
+| `MAX_PER_ADDRESS` | 10 | Open connections from one IP address (or one IPv6 /64 network) |
+| `CONNECTS_PER_MINUTE` | 30 | New connections a minute from one address. Also slows down guessing lobby codes |
+| `TRUST_PROXY` | off | Set to 1 behind a reverse proxy, so the limits see real addresses. Leave it off without one, or anyone can pretend to be any address |
+| `ALLOWED_ORIGINS` | any | Websites allowed to connect, separated by commas, such as `https://you.github.io`. Include the server's own address if it also serves the page |
 | `DATA_DIR` | `data` | Folder for `accounts.json`. Back it up: it holds everyone's progress |
 | `STATIC_DIR` | the built client | Files to serve |
 
 URL parameters: `?webgl` forces WebGL2, `?debug` opens the performance overlay, `?manifest=name.json` loads another manifest from `public/assets/`.
 
-### Hosting
+Build variables for the client:
 
-Every push to `main` runs the tests and publishes the client to GitHub Pages (`.github/workflows/pages.yml`). Pages only serves files, so that build (`STATIC_HOST=1 npm run build`) leaves out **Play online**. For online matches, host the Node server (`npm run build`, then `npm start`) somewhere that supports WebSockets.
+| Name | Meaning |
+|---|---|
+| `GAME_SERVER` | Address of a game server hosted elsewhere, such as `wss://play.example.com/ws` |
+| `STATIC_HOST` | Set to 1 for a host that only serves files. Without `GAME_SERVER`, the page then offers bots only |
+
+## Multiplayer setup
+
+**On one computer or a home network.** `npm run dev` is enough for two browser windows on one computer. For others on the network, run `npm run build` and `npm start`, and let them open `http://<your address>:8080`.
+
+**On the internet.** Host the page and the game server separately, or let the server do both. Either way browsers need the server behind HTTPS.
+
+```
+ Browser ──https──> static host (GitHub Pages)      page, models, sounds, bot matches
+    │
+    └─────wss────> TLS proxy ──ws──> Node server    lobbies, matches, accounts
+                                        ├── /ws      game connections, limited per address and altogether
+                                        ├── /health  for monitoring
+                                        └── DATA_DIR/accounts.json
+```
+
+One process holds every lobby and match in memory, so run exactly one per address. It kept up easily with 12 bot-filled matches at once on a Ryzen 5 7520U laptop (32 snapshots a second to each, about 350 MB of memory, about 10 KB/s to each player). Those matches had one person each, so raise `MAX_MATCHES` above 6 step by step while watching `/health`.
+
+## Deployment
+
+### Game server
+
+With Docker:
+
+```bash
+docker build -t fuseline .
+```
+
+```bash
+docker run -d --name fuseline --restart unless-stopped -p 127.0.0.1:8080:8080 -v fuseline-data:/data -e TRUST_PROXY=1 -e ALLOWED_ORIGINS=https://evanthiageorgiou-bot.github.io fuseline
+```
+
+Without Docker, use `npm ci`, `npm run build` and `npm start` with the same variables, under something that restarts it, such as systemd.
+
+Put a proxy with a certificate in front. With [Caddy](https://caddyserver.com) this is the whole configuration:
+
+```
+play.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+The Dockerfile and this proxy setup have not been run yet: neither program was available on the development machine. The server itself was tested as built, with production dependencies only.
+
+**Health.** `GET /health` answers 200 with players, matches, lobbies, memory, `tickMs` (time to simulate one tick, which must stay well under 15) and `lagMs` (the longest recent stall). While stopping it answers 503. It names nobody, but anyone can read it unless the proxy blocks it.
+
+**Restarting.** On `SIGTERM` the server tells everyone, saves accounts and exits. Running matches end. Back up `accounts.json`.
+
+### Page
+
+Every push to `main` runs the tests and, if they pass, publishes the page to GitHub Pages (`.github/workflows/pages.yml`). To switch online play on there, set the repository variable `GAME_SERVER` (Settings, Secrets and variables, Actions, Variables) to `wss://play.example.com/ws` and run the workflow again. Without it the page offers bots only.
+
+Update the server before the page. An old page gets a message asking for a reload if the two no longer understand each other.
 
 ## Controls
 
@@ -64,8 +127,8 @@ src/shared/   Simulation used by every host: movement, weapons, hitboxes, map, w
 src/game/     Match rules, bots, grenades, lag compensation. No I/O, so it runs in Node, a Web Worker and tests
 src/server/   HTTP and WebSocket shell around src/game
 src/client/   Rendering, input, audio, prediction and interpolation, HUD
-scripts/      dev runner, model preparation
-tests/        Movement, ballistics, nav, netcode, full bot matches
+scripts/      Dev runner, two-browser test, model preparation
+tests/        Rules, movement, netcode, security, lobby, running server, full bot matches
 ```
 
 The client sends input commands only. The server simulates at 64 Hz, rewinds hitboxes to what the shooter saw, and replies with snapshots. The client predicts its own movement with the same code and replays unacknowledged commands. Bots produce the same input commands as players.
@@ -74,9 +137,25 @@ The client sends input commands only. The server simulates at 64 Hz, rewinds hit
 
 **Matchmaking.** `src/server/Lobby.ts` groups waiting players by skill rating, balances the two sides, rotates maps and fills empty places with bots.
 
+**Private lobbies.** Friends join with a five-character code or an invitation link, pick sides, and the leader picks the map and starts. Bots fill the rest and nobody else is let in. These matches earn no experience or rating, so friends cannot farm each other.
+
+**Reconnecting.** If a connection drops, a bot plays on in that place for 90 seconds, keeping its weapons, money and score. The client keeps trying for 75 seconds and returns to the same place; after a page reload, Play online does the same. The place belongs to the account code. Quitting a match with people on both sides, or not coming back, counts as a loss.
+
 **Accounts.** Each browser makes a random account code on its first visit. Whoever has the code has the account, so there is no password or email, and no way to recover a lost code. The server stores only a hash of it. Skill rating changes only in matches with people on both sides. Progress against bots is kept in the browser.
 
-**Anti-cheat.** The server decides movement, hits, money and ammunition. It leaves enemies out of a client's data until they are about to come into view, sends only a rough position for sounds from unseen players, keeps enemy money private, picks each shot's spread itself, and limits how far back a shot can be rewound and how many messages a client may send.
+### Security
+
+The server decides everything that counts, and clients only send key presses and requests. Each line here has a test in `tests/`:
+
+- **Seeing through walls.** Enemies are left out of a client's data until they are about to come into view, also behind thick smoke. A scan of all traffic in a ten-client match on each map finds no exact position of an unseen enemy.
+- **Sounds, shots and kills.** From unseen players these carry a position rounded to a metre and no name. Distant footsteps are not sent.
+- **Grenades, charge and money.** Enemy grenades in the air are sent only to those who could see them. Defenders are never told where a dropped charge is, and enemy money is private.
+- **Actions.** Speed, fire rate, ammunition, owned weapons, buying, planting, defusing and the buy phase freeze are enforced. Each shot's spread is picked by the server.
+- **Lag compensation.** A shot cannot suddenly look further back in time than that player usually does.
+- **Identity.** Messages act only for the connection they came from. Two players in a match cannot share a name. A dropped player's place opens only with their account code, which is never sent to anyone.
+- **Hostile traffic.** Malformed messages, floods, oversized messages, too many connections and other websites are turned away. A fault in one match does not end the others.
+
+What it does not stop is listed under Known limitations.
 
 ## Assets
 
@@ -121,7 +200,14 @@ Bounced light is worked out ahead of time and stored in `public/assets/light/`. 
 
 ## Performance
 
-Measured at 1280x720 on an AMD 610M integrated GPU, WebGL2, in a 5v5 match with bots: Medium about 67 fps, High about 56 to 60 depending on the map, Ultra about 39. High was measured again after the second map and new animations; Medium and Ultra were not. The default, Auto, moves between levels to stay smooth.
+Measured at 1280x720 on an AMD 610M integrated GPU, WebGL2, frame cap off, 16 seconds of a 5v5 match with bots at High:
+
+| Map | Average | Slowest 1% of frames |
+|---|---|---|
+| Saltworks | 66 fps | 43 ms |
+| Drydock | 60 to 66 fps | 33 to 37 ms |
+
+Single frames of about 150 ms can still happen. In earlier measurements Medium was about 67 fps and Ultra about 39, when High was about 60. The default, Auto, moves between levels to stay smooth.
 
 The skyline, rooftop detail and ground pass were timed against the previous build by alternating the two with the frame cap off: 14.5 ms against 14.8 ms per frame at High, averaged over five fixed views, so the figures above should still hold. A depth-only pass of building cores (`buildOccluder` in `MapMesh.ts`) pays for the additions.
 
@@ -130,10 +216,17 @@ A first visit downloads about 12 MB before the menu appears. Full-size surface t
 ## Known limitations
 
 - WebGPU has not been run: the development machine only offered WebGL2.
-- Nothing here stops an aimbot, which only uses what a player can see anyway. Smoke hides enemies on screen but not in the data.
+- **Aimbots are not detected.** They only use what a player can see anyway.
+- **A modified client can see slightly ahead.** By pretending to be slow (up to 200 ms) it is sent enemies a little earlier, no more than someone with a truly slow line. Shots can look up to 250 ms back, fully so in a player's first moments, before their usual delay is known.
+- **A modified client can hold back its movement and catch up at once**, like a stuttering connection, by up to a fifth of a second.
+- **Shots tell roughly where the shooter is**, to the nearest metre at any distance. Explosions, flashes, smoke clouds and the kill feed go to everyone, and dead players see what living teammates see, so they can pass it on by voice.
+- **The account code is the only key to an account.** It cannot be changed or recovered. Over plain `ws://` it can be read on the way, so use `wss://` outside your own network.
+- **No kicks, bans or reports.** Look-alike letters in names are not caught. The lobby code is part of the invitation link, so whoever sees the link can join.
+- Limits per address do not stop an attack from many addresses. That needs protection in front of the server.
 - Snapshots are sent whole, over TCP WebSockets. No delta compression.
-- Accounts live in one JSON file on one server. There are no parties, friends or bans.
-- Drydock has been played by bots but not balanced with people.
+- Accounts live in one JSON file on one server. There are no friend lists, and a private lobby does not queue together for public matches.
+- Map balance was measured with bots only. In the last measurements attackers won 68 of 121 rounds on Saltworks and 106 of 235 on Drydock; people will play differently.
+- Matches and lobbies live in one server's memory, so restarting it ends them and they cannot be spread over several servers.
 - Players do not collide with each other. Falls are animated, not simulated, and nobody drops their weapon or sprints.
 - Soldiers share one body per team, with five faces each. Fingers on third-person hands are fixed.
 - Ambient occlusion only runs at Ultra quality. No cascaded shadows; bounced light is stored per vertex, not in lightmaps.

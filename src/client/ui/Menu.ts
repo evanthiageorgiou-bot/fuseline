@@ -1,8 +1,9 @@
 import { RULES } from '../../shared/config/rules';
 import { MAPS, MAP_IDS, type MapId } from '../../shared/map/maps';
-import type { ServerMsg } from '../../shared/net/protocol';
+import type { ClientMsg, ServerMsg } from '../../shared/net/protocol';
 import { levelOf, xpFor, type Profile } from '../../shared/progress';
 import { Team } from '../../shared/types';
+import { HOME_SERVER, ONLINE } from '../net/server';
 import { accountCode, isAccountCode, loadCareer, setAccountCode } from '../app/Career';
 import { saveSettings, type Settings } from '../app/Settings';
 import type { QualitySetting } from '../render/Stage';
@@ -11,20 +12,22 @@ import { TEAM_NAME } from './Hud';
 
 export interface MenuActions {
   offline(team: Team): Promise<void>;
-  online(url: string, signal: AbortSignal): Promise<void>;
+  /** `lobby` is a private lobby's code, or '' to open one. Without it, the server finds a match. */
+  online(url: string, signal: AbortSignal, lobby?: string): Promise<void>;
   resume(): void;
   leave(): void;
   settings(s: Settings): void;
   /** The player picked a side on the main menu. */
   side(team: Team): void;
 }
-const defaultServer = (): string => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 /** Set at build time in vite.config.ts. */
-declare const __STATIC_HOST__: boolean;
 
-type Page = 'bots' | 'online' | 'career' | 'settings' | 'controls' | 'credits';
-const PAGES: Record<Page, string> = { bots: 'Play with bots', online: 'Play online', career: 'Career', settings: 'Settings', controls: 'Controls', credits: 'Credits' };
+type LobbyMsg = Extract<ServerMsg, { t: 'lobby' }>;
+type SendLobby = (m: Omit<Extract<ClientMsg, { t: 'lobby' }>, 't'>) => void;
+
+type Page = 'bots' | 'online' | 'friends' | 'career' | 'settings' | 'controls' | 'credits';
+const PAGES: Record<Page, string> = { bots: 'Play with bots', online: 'Play online', friends: 'Play with friends', career: 'Career', settings: 'Settings', controls: 'Controls', credits: 'Credits' };
 const SIDES: Array<[Team, string, string]> = [
   [Team.T, TEAM_NAME[Team.T], 'Plant the charge at A or B'],
   [Team.CT, TEAM_NAME[Team.CT], 'Hold both sites or defuse it'],
@@ -46,7 +49,10 @@ export class Menu {
   private team = Team.None;
   private at: Page = 'bots';
   private inGame = false;
-  private server = defaultServer();
+  private server = HOME_SERVER;
+  /** From an invitation link. */
+  private invite = (new URLSearchParams(location.search).get('lobby') ?? '').toUpperCase().slice(0, 5);
+  private inLobby = false;
 
   constructor(private readonly root: HTMLElement, private readonly s: Settings, private readonly on: MenuActions) {
     root.replaceChildren(h('div.side', {}, h('h1', {}, 'Fuseline'), this.nav), this.page, h('footer', {}, this.status, this.load, this.dock));
@@ -72,6 +78,7 @@ export class Menu {
   }
   /** Progress of the search for a match. */
   searching(q: Extract<ServerMsg, { t: 'queue' }>): void {
+    setText(this.stop, 'Stop searching');
     this.stop.hidden = false;
     const people = q.waiting === 1 ? 'Nobody else is waiting yet.' : `${q.waiting} of ${q.need} players found.`;
     setText(this.message, q.left > 0 ? `${people} Starting with bots in ${q.left} s.` : q.full ? `${people} Every match on this server is full. You are in the queue.` : `${people} Starting now.`);
@@ -90,13 +97,22 @@ export class Menu {
     this.root.classList.toggle('paused', inGame);
     this.load.hidden = true;
     this.say('');
-    this.open(inGame ? 'settings' : this.at === 'online' ? 'online' : 'bots');
+    this.open(inGame ? 'settings' : this.invite && ONLINE ? 'friends' : this.at === 'online' || this.at === 'friends' ? this.at : 'bots');
   }
   hide(): void {
     this.root.hidden = true;
+    this.invite = '';
   }
 
-  private say(text: string): void {
+  /** The connection dropped mid-match: go back to it, unless the player would rather not. */
+  rejoin(run: (signal: AbortSignal) => Promise<void>): void {
+    const search = (this.search = new AbortController());
+    void this.go(() => run(search.signal), 'Connection lost. Trying to get you back into the match.');
+    setText(this.stop, 'Give up');
+    this.stop.hidden = false;
+  }
+
+  say(text: string): void {
     setText(this.message, text);
     this.stop.hidden = true;
     this.status.classList.remove('bad');
@@ -107,12 +123,12 @@ export class Menu {
     const item = (p: Page): HTMLElement => h('button', { type: 'button', ...(p === page ? { 'aria-current': 'page' } : {}), click: () => { this.say(''); this.open(p); this.nav.querySelector<HTMLElement>('[aria-current]')?.focus(); } }, PAGES[p]);
     this.nav.replaceChildren(...(this.inGame
       ? [h('button.go', { type: 'button', click: () => this.on.resume() }, 'Resume'), item('settings'), item('controls'), item('credits'), h('button', { type: 'button', click: () => this.on.leave() }, 'Leave match')]
-      : (Object.keys(PAGES) as Page[]).filter((p) => p !== 'online' || !__STATIC_HOST__).map(item)));
-    const playing = page === 'bots' || page === 'online';
+      : (Object.keys(PAGES) as Page[]).filter((p) => (p !== 'online' && p !== 'friends') || ONLINE).map(item)));
+    const playing = page === 'bots' || page === 'online' || page === 'friends';
     this.dock.hidden = !playing;
     this.page.hidden = playing;
     this.root.classList.toggle('reading', !playing);
-    this.root.classList.toggle('wide', page === 'career' && !__STATIC_HOST__);
+    this.root.classList.toggle('wide', page === 'career' && ONLINE);
     if (playing) this.setup(page);
     else this.page.replaceChildren(h('h2', {}, PAGES[page]), page === 'career' ? this.career() : page === 'settings' ? this.options() : page === 'controls' ? this.keys() : this.credits());
   }
@@ -125,12 +141,16 @@ export class Menu {
     } catch (e) {
       this.fail(e instanceof Error ? e.message : String(e));
     } finally {
+      if (this.inLobby) {
+        this.inLobby = false;
+        if (!this.root.hidden && !this.inGame) this.open('friends');
+      }
       this.nav.inert = this.dock.inert = false;
     }
   }
 
   /** Side, name and the one button that starts a match, along the bottom of the main menu. */
-  private setup(page: 'bots' | 'online'): void {
+  private setup(page: 'bots' | 'online' | 'friends'): void {
     const { s } = this;
     const sides = SIDES.map(([team, label, job]) => h('button', { type: 'button', 'data-team': String(team), click: () => {
       this.team = team;
@@ -143,19 +163,60 @@ export class Menu {
     };
     paint();
     const name = h('input', { type: 'text', maxlength: '16', autocomplete: 'off', spellcheck: 'false', value: s.name, input: () => { s.name = name.value.trim() || 'Player'; saveSettings(s); } });
+    const connect = (lobby?: string): void => {
+      const search = (this.search = new AbortController());
+      void this.go(() => this.on.online(this.server.trim(), search.signal, lobby), 'Connecting to the server');
+    };
+    const key = h('input', { type: 'text', maxlength: '5', autocomplete: 'off', spellcheck: 'false', value: this.invite });
     const form = h('form', { submit: (e) => {
       e.preventDefault();
       if (page === 'bots') void this.go(() => this.on.offline(this.team), 'Starting match');
-      else {
-        const search = (this.search = new AbortController());
-        void this.go(() => this.on.online(this.server.trim(), search.signal), 'Connecting to the server');
-      }
-    } }, h('label.name', {}, 'Your name', name), ...(page === 'bots' ? [this.arena(), this.skill()] : [this.address()]), h('button.start', { type: 'submit' }, page === 'bots' ? 'Start match' : 'Find a match'));
+      else if (page === 'online') connect();
+      else if (key.value.trim()) connect(key.value.trim());
+      else key.focus();
+    } }, h('label.name', {}, 'Your name', name), ...(page === 'bots' ? [this.arena(), this.skill()] : page === 'online' ? [this.address()] : [h('label.code', {}, 'Lobby code', key)]),
+    h('button.start', { type: 'submit' }, page === 'bots' ? 'Start match' : page === 'online' ? 'Find a match' : 'Join lobby'),
+    ...(page === 'friends' ? [h('button.second', { type: 'button', click: () => connect('') }, 'Open a new lobby')] : []));
     form.classList.toggle('three', page === 'bots');
+    form.classList.toggle('friends', page === 'friends');
     this.dock.replaceChildren(
-      page === 'bots' ? h('div.sides', { role: 'group', 'aria-label': 'Side' }, ...sides) : h('p.about', {}, 'The server puts you with players of about your skill and picks the side and the map. Bots fill any empty places.'), form,
+      page === 'bots' ? h('div.sides', { role: 'group', 'aria-label': 'Side' }, ...sides) : h('p.about', {}, page === 'online' ? 'The server puts you with players of about your skill and picks the side and the map. Bots fill any empty places.' : 'Open a lobby and send the link to your friends, or enter the code of one you were invited to. These matches do not change your level.'), form,
       h('p.rules', {}, `Five a side. First to ${RULES.winScore} rounds wins.`));
   }
+  /** The room where friends gather before a private match. Drawn again whenever anything in it changes. */
+  lobby(l: LobbyMsg, send: SendLobby): void {
+    this.inLobby = true;
+    this.at = 'friends';
+    const me = l.members[l.you];
+    const link = `${location.origin}${location.pathname}?lobby=${l.code}`;
+    // The link leads to this page's own server, so it only works when that is the one in use.
+    const shared = this.server === HOME_SERVER ? link : l.code;
+    const copy = h('button', { type: 'button', click: () => void navigator.clipboard.writeText(shared).then(() => setText(copy, 'Copied'), () => this.say(`Send your friends this: ${shared}`)) }, shared === link ? 'Copy invitation link' : 'Copy code');
+    const side = (team: Team.T | Team.CT): HTMLElement => {
+      const here = l.members.filter((m) => m.team === team);
+      const free = l.size - here.length;
+      return h('section.team', { 'data-team': String(team) }, h('h3', {}, TEAM_NAME[team]),
+        h('ul', {}, ...here.map((m) => h('li', { ...(m === me ? { class: 'me' } : {}) }, m.name, ...(m.leader ? [h('span', {}, 'Leader')] : []))), ...(free ? [h('li.bots', {}, l.bots ? (free === 1 ? '1 bot' : `${free} bots`) : free === 1 ? '1 empty place' : `${free} empty places`)] : [])),
+        ...(me.team !== team && free ? [h('button', { type: 'button', click: () => send({ team }) }, `Join ${TEAM_NAME[team]}`)] : []));
+    };
+    const map = h('select', { ...(me.leader ? {} : { disabled: '' }), change: () => send({ map: map.value as MapId }) }, ...MAP_IDS.map((id) => h('option', { value: id, ...(id === l.map ? { selected: '' } : {}) }, MAPS[id].name)));
+    const leader = l.members.find((m) => m.leader)?.name ?? '';
+    const focus = this.page.contains(document.activeElement) ? document.activeElement?.textContent : null;
+    this.dock.hidden = true;
+    this.page.hidden = false;
+    this.root.classList.add('reading', 'wide');
+    this.page.replaceChildren(h('h2', {}, 'Lobby'), h('div.lobby', {},
+      h('div.invite', {}, h('p', {}, 'Code ', h('b', {}, l.code)), copy),
+      h('div.teams', {}, side(Team.T), side(Team.CT)),
+      h('div.launch', {}, h('label', {}, 'Map', map),
+        me.leader ? h('button.start', { type: 'button', click: () => send({ start: true }) }, 'Start match') : h('p.note', {}, `Waiting for ${leader} to start.`),
+        h('button', { type: 'button', click: () => this.search?.abort() }, 'Leave lobby'))));
+    this.say(l.note ?? '');
+    // Redrawing must not throw a keyboard user back to the top.
+    const again = focus ? [...this.page.querySelectorAll('button')].find((b) => b.textContent === focus) : null;
+    (again ?? (focus ? copy : null))?.focus();
+  }
+
   private skill(): HTMLElement {
     const { s } = this;
     const near = SKILLS.reduce((a, b) => (Math.abs(b[0] - s.difficulty) < Math.abs(a[0] - s.difficulty) ? b : a));
@@ -180,7 +241,7 @@ export class Menu {
         h('div.bar', {}, h('i', { style: `width:${(((p.xp - from) / (to - from)) * 100).toFixed(1)}%` })), h('dl', {}, ...rows.flatMap(([d, v]) => [h('dt', {}, d), h('dd', {}, v)])));
     };
     const bots = record('Against bots', loadCareer('bots', this.s.name));
-    if (__STATIC_HOST__) return h('div.career', {}, bots, h('p.note', {}, 'This record is kept in this browser.'));
+    if (!ONLINE) return h('div.career', {}, bots, h('p.note', {}, 'This record is kept in this browser.'));
     return h('div.career', {}, h('div.records', {}, record('Online', loadCareer('online', this.s.name)), bots), this.identity());
   }
   /** Moving an account to another browser. There is no password to reset, so say what the code is worth. */

@@ -7,6 +7,7 @@ import { levelOf } from '../shared/progress';
 import { Team } from '../shared/types';
 import { Match, type MatchOptions } from './Match';
 import { Progression, type Account } from './Progression';
+import type { ServerPlayer } from './ServerPlayer';
 
 /** One connected client, whatever the transport. */
 export interface Connection {
@@ -28,6 +29,8 @@ interface Client {
 /** Binds a Match to a set of connections. The Node server and the offline worker both run this class. */
 export class GameHost {
   private readonly clients = new Map<Connection, Client>();
+  /** Accounts of people whose place is being kept, by player id. */
+  private readonly away = new Map<number, Account | null>();
   private readonly progress: Progression;
   /** Smoothed cost of one simulation tick in milliseconds. */
   tickMs = 0;
@@ -35,14 +38,14 @@ export class GameHost {
   private last = 0;
   private acc = 0;
 
-  private constructor(readonly match: Match, private readonly offlineAccount: Account | null) {
-    this.progress = new Progression(match, (id) => this.clientOf(id)?.account ?? undefined);
+  private constructor(readonly match: Match, private readonly offlineAccount: Account | null, counted: boolean) {
+    this.progress = new Progression(match, (id) => this.clientOf(id)?.account ?? this.away.get(id) ?? undefined, counted);
   }
 
-  /** `account` belongs to whoever joins by message, which only happens offline. */
-  static async create({ map = 'saltworks', account = null, ...opts }: MatchOptions & { map?: MapId; account?: Account | null }): Promise<GameHost> {
+  /** `account` belongs to whoever joins by message, which only happens offline. Matches that are not `counted` earn nothing. */
+  static async create({ map = 'saltworks', account = null, counted = true, ...opts }: MatchOptions & { map?: MapId; account?: Account | null; counted?: boolean }): Promise<GameHost> {
     await initPhysics();
-    return new GameHost(new Match(new PhysicsWorld(MAPS[map]), opts), account);
+    return new GameHost(new Match(new PhysicsWorld(MAPS[map]), opts), account, counted);
   }
   dispose(): void {
     this.clients.clear();
@@ -62,15 +65,48 @@ export class GameHost {
     const c = this.clients.get(conn);
     const p = c && !c.playerId ? this.match.addHuman(name, team) : null;
     if (!c || !p) return false;
+    p.level = account ? levelOf(account.profile.xp) : 1;
+    this.seat(c, p, account);
+    return true;
+  }
+  /** Tells a client who they are and what they need to know about the match so far. */
+  private seat(c: Client, p: ServerPlayer, account: Account | null): void {
+    const { conn } = c;
     c.playerId = p.id;
     c.account = account;
-    p.level = account ? levelOf(account.profile.xp) : 1;
     this.send(conn, { t: 'welcome', id: p.id, tick: this.match.tick, v: PROTOCOL_VERSION, bots: this.match.opts.bots ? 1 : 0, hidden: this.match.opts.hiddenSpread ? 1 : 0 });
     this.send(conn, { t: 'roster', list: this.match.roster(p.team) });
     // Late joiners still need to see smoke that is already out.
     const smokes = this.match.grenades.smokes.map((s) => ({ k: 'smoke' as const, pos: s.pos, until: s.until }));
     if (smokes.length) this.send(conn, { t: 'events', tick: this.match.tick, list: smokes });
+  }
+
+  /** The connection dropped: keeps the player's place and returns its number, or 0 if there was none. */
+  hold(conn: Connection): number {
+    const c = this.clients.get(conn);
+    this.clients.delete(conn);
+    if (!c?.playerId) return 0;
+    c.account?.save();
+    this.away.set(c.playerId, c.account);
+    this.match.setAway(c.playerId);
+    return c.playerId;
+  }
+  /** Puts a connected client back in the place kept for them. */
+  resume(conn: Connection, id: number): boolean {
+    const c = this.clients.get(conn);
+    const p = c && !c.playerId && this.away.has(id) ? this.match.comeBack(id) : null;
+    if (!c || !p) return false;
+    const account = this.away.get(id) ?? null;
+    this.away.delete(id);
+    this.seat(c, p, account);
     return true;
+  }
+  /** They did not come back in time. */
+  release(id: number): void {
+    if (!this.away.has(id)) return;
+    this.progress.abandon(id);
+    this.away.delete(id);
+    this.match.removeHuman(id);
   }
 
   connect(conn: Connection): void {
@@ -78,8 +114,11 @@ export class GameHost {
   }
   disconnect(conn: Connection): void {
     const c = this.clients.get(conn);
-    c?.account?.save();
-    if (c?.playerId) this.match.removeHuman(c.playerId);
+    if (c?.playerId) {
+      this.progress.abandon(c.playerId);
+      c.account?.save();
+      this.match.removeHuman(c.playerId);
+    }
     this.clients.delete(conn);
   }
 
@@ -123,7 +162,7 @@ export class GameHost {
       case 'ping': {
         const p = this.match.players.get(c.playerId);
         if (p && Number.isFinite(m.rtt)) p.ping = Math.max(0, Math.min(999, Math.round(m.rtt)));
-        this.send(conn, { t: 'pong', at: Number(m.at) || 0, tickMs: this.tickMs });
+        this.send(conn, { t: 'pong', at: typeof m.at === 'number' ? m.at : 0, tickMs: this.tickMs });
       }
     }
   }

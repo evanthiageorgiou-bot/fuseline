@@ -17,6 +17,8 @@ interface Contact {
   seen: number;
   visible: boolean;
 }
+/** Where the five defenders start. `Match.stack` picks a row each round. */
+const POSTS: ReadonlyArray<ReadonlyArray<'A' | 'B' | 'Mid'>> = [['A', 'B', 'Mid', 'A', 'B'], ['A', 'B', 'Mid', 'A', 'B'], ['A', 'B', 'A', 'Mid', 'A'], ['B', 'A', 'B', 'Mid', 'B']];
 type Stance = 'objective' | 'cover' | 'peek';
 
 /**
@@ -49,6 +51,8 @@ export class BotBrain {
   private stuckCheck = 0;
   private stuckCount = 0;
   private jumpUntil = 0;
+  /** When this defender will leave its post to help the site under attack. */
+  private rotateAt = 0;
   private nade: { weapon: WeaponId; at: Vec3; until: number } | null = null;
   private readonly skill: number;
   private readonly reaction: number;
@@ -69,12 +73,13 @@ export class BotBrain {
     this.stance = 'objective';
     this.nade = null;
     this.lookAt = null;
+    this.rotateAt = 0;
     this.buyAt = match.tick + secs(0.5 + match.rnd() * 2.5);
     const site = match.attackSite;
     const options = match.phys.map.tactics.routes[site];
     this.route = me.team === Team.T ? [...options[Math.floor(match.rnd() * options.length)], `${site} Site`] : [];
-    // Defenders split two on each site and one in the middle.
-    this.area = (['A', 'B', 'Mid', 'A', 'B'] as const)[match.team(me.team).indexOf(me) % 5] ?? 'Mid';
+    // Defenders cover both sites and the middle, not the same way every round.
+    this.area = POSTS[Math.floor(match.stack * POSTS.length)][match.team(me.team).indexOf(me) % 5];
   }
   onSound(pos: Vec3): void {
     if (this.contact?.visible) return;
@@ -214,9 +219,12 @@ export class BotBrain {
     }
     const c = this.contact;
     if (best) {
+      if (me.team === Team.CT) match.intel.report(best.p.id, best.p.sim, match.tick);
       if (!c || c.id !== best.p.id || !c.visible) {
         const again = c?.id === best.p.id && match.tick - c.seen < secs(1.5);
-        this.contact = { id: best.p.id, pos: best.aim, since: again ? match.tick - this.reaction * 0.5 : match.tick, seen: match.tick, visible: true };
+        // Standing still with the crosshair already there is quicker than meeting someone on the run.
+        const ready = Math.hypot(me.sim.vx, me.sim.vz) < 1 && Math.abs(wrapAngle(yawTo(eye, best.aim) - this.yaw)) < 0.3;
+        this.contact = { id: best.p.id, pos: best.aim, since: again ? match.tick - this.reaction * 0.5 : ready ? match.tick - this.reaction * 0.35 : match.tick, seen: match.tick, visible: true };
         this.headshots = match.rnd() < lerp(0.1, 0.5, this.skill);
         this.burst = 0;
         this.maybeRetreat();
@@ -241,7 +249,10 @@ export class BotBrain {
     const { me, match } = this;
     const gi = gunIndex(me.sim.active);
     const dry = gi >= 0 && me.sim.mag[gi] <= 3;
-    if (!(dry || (me.hp < 45 && match.rnd() < 0.6)) || !this.contact) return;
+    // Holding alone against several: stay alive until help comes.
+    const swamped = me.team === Team.CT && match.phase === Phase.Live && this.area !== 'Mid' && match.intel.count(this.area, match.tick) >= 2
+      && !match.team(me.team).some((p) => p !== me && p.alive && dist(p.sim, me.sim) < 12);
+    if (!(dry || swamped || (me.hp < 45 && match.rnd() < 0.6)) || !this.contact) return;
     const threat = this.contact.pos;
     const spot = match.nav.search(me.sim, 220, (n) => !match.phys.lineOfSight(v3(n.x, n.y + 1.3, n.z), threat));
     if (!spot) return;
@@ -316,7 +327,14 @@ export class BotBrain {
       if (me.team === Team.CT) {
         const others = match.team(Team.CT).filter((p) => p.alive);
         const closest = others.every((p) => p === me || dist(p.sim, bomb.pos) >= dist(me.sim, bomb.pos));
-        if (closest || dist(me.sim, bomb.pos) > 14) out.goal = bomb.pos;
+        // Arrive together where time allows, instead of one after another.
+        const gap = dist(me.sim, bomb.pos);
+        const late = others.some((p) => p !== me && dist(p.sim, bomb.pos) > gap + 9);
+        if (late && gap > 13 && gap < 22 && match.bombTimeLeft() > 20) out.goal = this.hold ??= v3(me.sim.x, me.sim.y, me.sim.z);
+        else if (closest || gap > 14) {
+          this.hold = null;
+          out.goal = bomb.pos;
+        }
         else out.goal = this.holdNear(bomb.pos, 8);
         if (closest && match.canDefuse(me) && !visible) out.use = true;
         if (out.use) out.look = bomb.pos;
@@ -362,9 +380,30 @@ export class BotBrain {
       return out;
     }
 
-    out.goal = this.patrol(zone(this.area === 'Mid' ? 'CT Mid' : `${this.area} Site`), 9);
+    this.rotate();
+    out.goal = this.patrol(zone(this.area === 'Mid' ? 'CT Mid' : `${this.area} Site`), 26);
     if (out.goal && dist2d(me.sim, out.goal) < 1) out.look = this.nearestThreatAngle(this.area);
     return out;
+  }
+
+  /** Goes to help the site being attacked. One defender stays behind until nearly the whole attack has shown itself. */
+  private rotate(): void {
+    const { match, me } = this;
+    const [a, b] = [match.intel.count('A', match.tick), match.intel.count('B', match.tick)];
+    const hot = a > b ? 'A' : 'B';
+    const n = Math.max(a, b);
+    if (a === b || this.area === hot) {
+      this.rotateAt = 0;
+      return;
+    }
+    const post = match.team(me.team).filter((p) => p.alive && p.brain?.area === this.area);
+    const stays = this.area !== 'Mid' && post[0] === me;
+    if (n < (this.area === 'Mid' ? 1 : stays ? 4 : 2)) return;
+    this.rotateAt ||= match.tick + secs(1.5 + match.rnd() * 2.5);
+    if (match.tick < this.rotateAt) return;
+    this.rotateAt = 0;
+    this.area = hot;
+    this.hold = null;
   }
 
   /** Holds a random spot with a view of a likely approach, moving on every few seconds. */
@@ -373,10 +412,28 @@ export class BotBrain {
     if (!this.hold || match.tick > this.holdUntil) {
       const { watch } = match.phys.map.tactics;
       const angles = z.id === 'CT Mid' ? watch.Mid : z.id === 'A Site' ? watch.A : watch.B;
-      this.hold = match.nav.randomIn(z, match.rnd, (n) => angles.some((a) => match.phys.lineOfSight(v3(n.x, n.y + MOVE.standEye, n.z), a)));
+      this.hold = this.post(z, angles);
       this.holdUntil = match.tick + secs(seconds * (0.7 + match.rnd()));
     }
     return this.hold;
+  }
+  /** Of a few random spots watching an approach, the one with cover a step away that is open to the fewest other angles. */
+  private post(z: Zone, angles: Vec3[]): Vec3 | null {
+    const { match } = this;
+    const { phys } = match;
+    const eye = (n: Vec3): Vec3 => v3(n.x, n.y + MOVE.standEye, n.z);
+    let best: { at: Vec3; score: number } | null = null;
+    for (let i = 0; i < 6; i++) {
+      const at = match.nav.randomIn(z, match.rnd, (n) => angles.some((a) => phys.lineOfSight(eye(n), a)));
+      if (!at) return null;
+      const open = angles.filter((a) => phys.lineOfSight(eye(at), a));
+      const l = dist2d(at, open[0] ?? at) || 1;
+      const [sx, sz] = open[0] ? [-(open[0].z - at.z) / l, (open[0].x - at.x) / l] : [0, 0];
+      const covered = open[0] && [-1.3, 1.3].some((k) => !phys.lineOfSight(v3(at.x + sx * k, at.y + MOVE.standEye, at.z + sz * k), open[0]));
+      const score = (covered ? 2 : 0) - open.length + clamp(l / 15, 0, 1) - (match.team(this.me.team).some((p) => p !== this.me && p.alive && dist2d(p.sim, at) < 3) ? 2 : 0);
+      if (!best || score > best.score) best = { at, score };
+    }
+    return best?.at ?? null;
   }
   private holdNear(p: Vec3, radius: number): Vec3 {
     const { match } = this;
@@ -387,7 +444,10 @@ export class BotBrain {
     return this.hold;
   }
   private nearestThreatAngle(area: 'A' | 'B' | 'Mid'): Vec3 {
-    const list = this.match.phys.map.tactics.watch[area];
+    const eye = eyePos(this.me.sim);
+    const all = this.match.phys.map.tactics.watch[area];
+    const open = all.filter((a) => this.match.phys.lineOfSight(eye, a));
+    const list = open.length ? open : all;
     // Alternate between angles every few seconds.
     return list[Math.floor(this.match.tick / secs(3) + this.me.id) % list.length];
   }

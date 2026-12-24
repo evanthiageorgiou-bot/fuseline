@@ -96,8 +96,8 @@ describe('matchmaking', () => {
     expect(lobby.rooms.size).toBe(1);
     const humans = [...[...lobby.rooms][0].host.match.players.values()].filter((p) => !p.brain);
     expect(humans.map((p) => p.team).sort()).toEqual([Team.T, Team.CT]);
-    lobby.disconnect(a);
-    lobby.disconnect(b);
+    lobby.disconnect(a, true);
+    lobby.disconnect(b, true);
     expect(lobby.rooms.size).toBe(0);
   });
   it('waits a little for slow loaders, then starts without them', async () => {

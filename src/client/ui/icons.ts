@@ -62,7 +62,7 @@ const draw = (id: WeaponId): string => {
   const el = document.createElement('canvas');
   el.width = Math.ceil((x1 - x0) * k) + 4;
   el.height = Math.ceil((y1 - y0) * k) + 4;
-  const g = el.getContext('2d') as CanvasRenderingContext2D;
+  const g = el.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
   g.lineJoin = 'round';
   for (const t of tris) {
     const v = Math.round(Math.min(1, t.light) * 255);
@@ -74,6 +74,14 @@ const draw = (id: WeaponId): string => {
     g.stroke();
   }
   return el.toDataURL();
+};
+/** Draws the icons ahead of time, one per call to `pause`. Left until first use they would freeze the game when the buy menu opens. */
+export const prepareIcons = async (pause: () => Promise<unknown>): Promise<void> => {
+  for (const { id } of Object.values(WEAPONS)) {
+    if (id === WeaponId.None) continue;
+    weaponIcon(id);
+    await pause();
+  }
 };
 export const weaponIcon = (id: WeaponId): HTMLImageElement => {
   let url = urls.get(id);

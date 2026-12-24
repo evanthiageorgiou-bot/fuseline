@@ -6,7 +6,7 @@ import { add, copy, dist, dot, len, mad, norm, scale, sub, viewDir, type Vec3 } 
 import type { NetProjectile } from '../shared/net/protocol';
 import { chestCenter } from '../shared/sim/hitboxes';
 import { THROW_SPEED } from '../shared/sim/weapon';
-import { eyePos } from '../shared/types';
+import { eyePos, type Team } from '../shared/types';
 import type { Match } from './Match';
 import type { ServerPlayer } from './ServerPlayer';
 
@@ -14,6 +14,7 @@ interface Projectile {
   id: number;
   weapon: WeaponId;
   owner: number;
+  team: Team;
   body: RAPIER.RigidBody;
   bornAt: number;
   lastVel: Vec3;
@@ -44,25 +45,31 @@ export class Grenades {
     const start = this.match.phys.blocked(origin, dir, 0.5) ? origin : mad(origin, dir, 0.4);
     const vel = add(scale(up, THROW_SPEED), inherit);
     this.live.push({
-      id: this.nextId++ & 0xffff, weapon, owner: owner.id, body: this.match.phys.spawnProjectile(start, vel), bornAt: this.match.tick, lastVel: vel,
+      id: this.nextId++ & 0xffff, weapon, owner: owner.id, team: owner.team, body: this.match.phys.spawnProjectile(start, vel), bornAt: this.match.tick, lastVel: vel,
     });
   }
 
-  net(): NetProjectile[] {
+  /** Everything in the air, with the side that threw it. */
+  net(): Array<NetProjectile & { team: Team }> {
     return this.live.map((p) => {
       const t = p.body.translation();
-      return { id: p.id, weapon: p.weapon, x: t.x, y: t.y, z: t.z };
+      return { id: p.id, weapon: p.weapon, team: p.team, x: t.x, y: t.y, z: t.z };
     });
   }
 
-  /** True when a smoke cloud hides b from a. */
-  smokeBlocks(a: Vec3, b: Vec3): boolean {
+  /**
+   * True when a smoke cloud hides b from a. `core` is how much of the cloud counts. Deciding what a client may know uses
+   * a small core of a cloud that has fully formed, because its edges are thin and somebody might be glimpsed there.
+   */
+  smokeBlocks(a: Vec3, b: Vec3, core = 0.85): boolean {
     const d = sub(b, a);
     const l2 = dot(d, d) || 1;
     for (const s of this.smokes) {
+      const left = s.until - this.match.tick;
+      if (core < 0.8 && (left < secs(1.5) || left > RULES.smokeDuration - secs(1.5))) continue;
       const c = add(s.pos, { x: 0, y: 1.2, z: 0 });
       const t = Math.min(1, Math.max(0, dot(sub(c, a), d) / l2));
-      if (dist(mad(a, d, t), c) < RULES.smokeRadius * 0.85) return true;
+      if (dist(mad(a, d, t), c) < RULES.smokeRadius * core) return true;
     }
     return false;
   }
@@ -98,7 +105,7 @@ export class Grenades {
   private explode(pos: Vec3, owner: ServerPlayer | null): void {
     const { match } = this;
     match.emit({ k: 'boom', pos, big: false });
-    match.hear(pos, 40, owner?.team ?? 0);
+    if (owner) match.hear(pos, 40, owner);
     const from = add(pos, { x: 0, y: 0.15, z: 0 });
     for (const p of match.players.values()) {
       if (!p.alive || (owner && p.team === owner.team && p !== owner)) continue;

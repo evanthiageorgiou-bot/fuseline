@@ -27,6 +27,7 @@ import { createSky } from './render/Sky';
 import { Stage } from './render/Stage';
 import { DebugOverlay } from './ui/DebugOverlay';
 import { Menu } from './ui/Menu';
+import { prepareIcons } from './ui/icons';
 import { Viewmodel } from './viewmodel/Viewmodel';
 import { createWeaponModel, loadWorldWeapons } from './viewmodel/WeaponModels';
 
@@ -58,14 +59,17 @@ const warmUp = async (stage: Stage, assets: AssetLoader, fx: Effects): Promise<v
   });
   const view = new Viewmodel(camera, assets, Team.CT);
   await new Promise((r) => setTimeout(r));
-  view.update(0.016, { weapon: WeaponId.Rifle, move: 0, grounded: true, duck: 0, ads: 0, yaw: 0, pitch: 0, reload: -1, primed: false, visible: true });
   fx.explosion(at, false);
   fx.muzzleFlash(at, v3(0, 0, -1), 0.3, at);
   fx.tracer(at, v3(at.x, at.y, at.z - 9), false);
-  for (const k of ['bullet', 'scorch', 'blood'] as const) fx.decals.add(k, at, v3(0, 0, 1), 0.1);
+  // Marks need a surface: in the air they would be trimmed away to nothing, and the first bullet hole would then freeze the game.
+  const floor = fx.decals.phys.raycast(at, v3(0, -1, 0), 40)?.point;
+  if (floor) for (const k of ['bullet', 'scorch', 'blood'] as const) fx.decals.add(k, floor, v3(0, 1, 0), 0.1);
   fx.shells.eject(at, v3(), 1);
   fx.update(0.016, camera);
-  for (let i = 0; i < 3; i++) {
+  for (const weapon of [WeaponId.Rifle, WeaponId.Smg, WeaponId.Pistol, WeaponId.Knife, WeaponId.HE, WeaponId.Flash, WeaponId.Smoke, WeaponId.Bomb]) {
+    // Long enough for the old weapon to go down and the new one to come up.
+    for (let k = 0; k < 40; k++) view.update(0.05, { weapon, move: 0, grounded: true, duck: 0, ads: 0, yaw: 0, pitch: 0, reload: -1, primed: false, visible: true });
     stage.render();
     await new Promise((r) => setTimeout(r));
   }
@@ -105,7 +109,8 @@ const boot = async (): Promise<void> => {
     return level.phys;
   };
 
-  const enter = async (transport: Transport, kind: CareerKind, team: Team, signal?: AbortSignal): Promise<void> => {
+  const enter = async (transport: Transport, kind: CareerKind, team: Team, signal?: AbortSignal, online: { server?: string; lobby?: string; back?: boolean } = {}, back?: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+    const { server, ...hello } = online;
     let session: Session;
     let last: Profile = loadCareer(kind, settings.name);
     const profile = (p: Profile): void => {
@@ -114,8 +119,8 @@ const boot = async (): Promise<void> => {
       last = p;
     };
     try {
-      session = await Session.join(transport, { name: settings.name, team, ...(kind === 'online' ? { code: accountCode() } : {}) }, {
-        current: () => level.phys, level: goTo, profile, queue: (q) => menu.searching(q), signal,
+      session = await Session.join(transport, { name: settings.name, team, ...(kind === 'online' ? { code: accountCode(server) } : {}), ...hello }, {
+        current: () => level.phys, level: goTo, profile, queue: (q) => menu.searching(q), lobby: (l, send) => menu.lobby(l, send), signal,
       });
     } catch (e) {
       transport.close();
@@ -123,10 +128,17 @@ const boot = async (): Promise<void> => {
     }
     lineup?.hide();
     game = new GameClient(stage, level.map, level.phys, assets, audio, input, session, settings, fx, need('hud'));
-    transport.onClose = (why) => {
+    transport.onClose = (why, final) => {
       leave();
-      menu.fail(why);
+      if (back && !final && !session.farewell) menu.rejoin(back);
+      else menu.fail(session.farewell || why);
     };
+    // After a dropped connection there was no click, and browsers only hand over the mouse after one.
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
+      menu.show(true);
+      menu.say('You are back in the match. Press Resume to play.');
+      return;
+    }
     menu.hide();
     await input.lock();
   };
@@ -137,15 +149,31 @@ const boot = async (): Promise<void> => {
     lineup?.show(side);
     menu.show(false);
   };
+  /** Tries for about a minute, which is within the time the server keeps the place. */
+  const reconnect = (url: string) => async (signal: AbortSignal): Promise<void> => {
+    const until = performance.now() + 75_000;
+    for (let pause = 500; ; pause = Math.min(pause * 1.7, 6000)) {
+      await new Promise((r) => setTimeout(r, pause));
+      if (signal.aborted) throw new Error('');
+      let transport: Transport;
+      try {
+        transport = await SocketTransport.connect(url);
+      } catch {
+        if (performance.now() > until) throw new Error('Could not reach the server again. Your place in the match is gone.');
+        continue;
+      }
+      return enter(transport, 'online', Team.None, signal, { server: url, back: true }, reconnect(url));
+    }
+  };
   const menu = new Menu(need('menu'), settings, {
     offline: async (team) => {
       audio.resume();
       await goTo(settings.map);
       await enter(await WorkerTransport.start(settings.difficulty, 5, settings.map, loadCareer('bots', settings.name)), 'bots', team);
     },
-    online: async (url, signal) => {
+    online: async (url, signal, lobby) => {
       audio.resume();
-      await enter(await SocketTransport.connect(url), 'online', Team.None, signal);
+      await enter(await SocketTransport.connect(url), 'online', Team.None, signal, { server: url, ...(lobby === undefined ? {} : { lobby }) }, reconnect(url));
     },
     resume: () => void input.lock(),
     leave,
@@ -192,6 +220,7 @@ const boot = async (): Promise<void> => {
   const fx = new Effects(stage, level.phys);
   await models;
   await warmUp(stage, assets, fx);
+  await prepareIcons(() => new Promise((r) => setTimeout(r)));
   lineup = new Lineup(stage.scene, assets, stage.camera);
   lineup.map = level.id;
   lineup.show(side);

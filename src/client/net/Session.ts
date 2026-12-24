@@ -1,7 +1,7 @@
 import { PROTOCOL_VERSION } from '../../shared/constants';
 import { decodeSnapshot, encodeInput } from '../../shared/net/codec';
 import type { MapId } from '../../shared/map/maps';
-import type { BuyItem, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../../shared/net/protocol';
+import type { BuyItem, ClientMsg, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../../shared/net/protocol';
 import type { Profile } from '../../shared/progress';
 import type { PhysicsWorld } from '../../shared/sim/physics';
 import type { InputCmd, Team } from '../../shared/types';
@@ -10,7 +10,10 @@ import { Prediction } from './Prediction';
 import type { Transport } from './Transport';
 
 /** Events about yourself apply at once; events about others wait until the world is drawn at that tick. */
-const IMMEDIATE = new Set<GameEvent['k']>(['hit', 'hurt', 'blind', 'phase', 'bomb', 'kill', 'buy']);
+const IMMEDIATE = new Set<GameEvent['k']>(['hit', 'hurt', 'blind', 'phase', 'bomb', 'kill', 'buy', 'report']);
+
+/** A server that has said nothing for this long is gone. */
+const SILENCE_MS = 6000;
 
 export interface JoinHooks {
   /** The world already loaded, for a match whose map was chosen here. */
@@ -19,6 +22,8 @@ export interface JoinHooks {
   level(id: MapId): Promise<PhysicsWorld>;
   profile(p: Profile): void;
   queue?(q: Extract<ServerMsg, { t: 'queue' }>): void;
+  /** Waiting in a private lobby. `send` changes it. */
+  lobby?(l: Extract<ServerMsg, { t: 'lobby' }>, send: (m: Omit<Extract<ClientMsg, { t: 'lobby' }>, 't'>) => void): void;
   /** Gives up looking. */
   signal?: AbortSignal;
 }
@@ -37,6 +42,10 @@ export class Session {
   bytesIn = 0;
   private queue: Array<{ tick: number; e: GameEvent }> = [];
   private pinger = 0;
+  /** When the server was last heard from. It answers a ping every second even while the match stands still. */
+  private heard = performance.now();
+  /** Why the server ended this, when it said so. */
+  farewell = '';
   onEvent: (e: GameEvent) => void = () => {};
   onRoster: () => void = () => {};
   onProfile: (p: Profile) => void = () => {};
@@ -47,7 +56,7 @@ export class Session {
   }
 
   /** Joins a match. Offline that is immediate; online the server first finds one, then names the map to load. */
-  static join(transport: Transport, hello: { name: string; team: Team; code?: string }, on: JoinHooks): Promise<Session> {
+  static join(transport: Transport, hello: { name: string; team: Team; code?: string; lobby?: string; back?: boolean }, on: JoinHooks): Promise<Session> {
     return new Promise((resolve, reject) => {
       let phys: PhysicsWorld | null = null;
       on.signal?.addEventListener('abort', () => reject(new Error('')));
@@ -58,6 +67,8 @@ export class Session {
             return reject(new Error(m.msg));
           case 'queue':
             return on.queue?.(m);
+          case 'lobby':
+            return on.lobby?.(m, (c) => transport.sendMsg({ t: 'lobby', ...c }));
           case 'profile':
             return on.profile(m.profile);
           case 'match':
@@ -82,6 +93,7 @@ export class Session {
   private bind(): void {
     const { transport } = this;
     transport.onBinary = (d) => {
+      this.heard = performance.now();
       this.bytesIn += d.byteLength;
       const s = decodeSnapshot(d);
       if (!s) return;
@@ -90,7 +102,11 @@ export class Session {
       this.prediction.reconcile(s.self?.sim ?? null, s.ack);
     };
     transport.onMsg = (m) => {
+      this.heard = performance.now();
       switch (m.t) {
+        case 'error':
+          this.farewell = m.msg;
+          break;
         case 'roster':
           this.roster = new Map(m.list.map((r) => [r.id, r]));
           this.onRoster();
@@ -112,7 +128,11 @@ export class Session {
           break;
       }
     };
-    this.pinger = window.setInterval(() => transport.sendMsg({ t: 'ping', at: performance.now(), rtt: this.rtt }), 1000);
+    this.pinger = window.setInterval(() => {
+      transport.sendMsg({ t: 'ping', at: performance.now(), rtt: this.rtt });
+      // Without this, pulling out the network cable would freeze the world for minutes before the browser notices.
+      if (transport.kind === 'online' && performance.now() - this.heard > SILENCE_MS) transport.drop?.();
+    }, 1000);
   }
 
   /** Releases queued world events whose tick has now been reached on screen. */

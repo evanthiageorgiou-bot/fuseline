@@ -83,7 +83,10 @@ export interface EmitOptions {
   sprite?: Sprite;
 }
 
-/** One pooled billboard batch: a single draw call no matter how many particles are alive. */
+/**
+ * One pooled billboard batch: a single draw call no matter how many particles are alive. It stays visible while empty, which
+ * draws nothing but lets its shader be ready after a change of quality instead of stalling the first explosion.
+ */
 class Billboards {
   readonly mesh: Mesh;
   private readonly list: P[] = [];
@@ -157,7 +160,6 @@ class Billboards {
       this.misc.setXY(i, p.rot, p.sprite);
     });
     this.geo.instanceCount = list.length;
-    this.mesh.visible = list.length > 0;
     this.pos.needsUpdate = this.col.needsUpdate = this.misc.needsUpdate = true;
   }
 }
@@ -222,7 +224,6 @@ class Streaks {
       this.c.setXYZ(i, ...s.color);
     });
     this.geo.instanceCount = this.list.length;
-    this.mesh.visible = this.list.length > 0;
     this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
   }
 }

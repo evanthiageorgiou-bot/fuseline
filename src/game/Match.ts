@@ -12,11 +12,12 @@ import { stepPlayer } from '../shared/sim/player';
 import { bestWeapon, switchTo } from '../shared/sim/weapon';
 import { BombState, Btn, createSim, enemyOf, eyePos, owns, Phase, Team, type InputCmd, type SimEvent } from '../shared/types';
 import { BotBrain } from './bots/BotBrain';
+import { Intel } from './bots/Intel';
 import { NavGrid } from './bots/NavGrid';
 import { Grenades } from './Grenades';
 import { LagCompensation } from './LagCompensation';
 import { createPlayer, giveWeapon, refillAmmo, type ServerPlayer } from './ServerPlayer';
-import { Visibility } from './Visibility';
+import { coarse, Visibility } from './Visibility';
 
 export interface MatchOptions {
   /** Players per side. Bots fill empty places when `bots` is true. */
@@ -44,9 +45,12 @@ export class Match {
   bomb = { state: BombState.None, pos: v3(), carrier: 0, end: 0, site: '', progress: 0 };
   /** Site the attacking bots favour this round. */
   attackSite: 'A' | 'B' = 'A';
+  /** Picks how the defending bots spread out this round. */
+  stack = 0;
   readonly players = new Map<number, ServerPlayer>();
   readonly grenades: Grenades;
   readonly nav: NavGrid;
+  readonly intel: Intel;
   readonly visibility = new Visibility(this);
   readonly rnd: () => number;
   rosterDirty = true;
@@ -59,6 +63,7 @@ export class Match {
   constructor(readonly phys: PhysicsWorld, readonly opts: MatchOptions) {
     this.rnd = mulberry32(opts.seed);
     this.nav = NavGrid.for(phys);
+    this.intel = new Intel(phys.map);
     this.grenades = new Grenades(this);
     this.fillBots();
   }
@@ -67,6 +72,8 @@ export class Match {
   emit(e: GameEvent): void {
     this.broadcast.push(e);
   }
+  /** Damage this round, by attacker * 256 + victim. */
+  private readonly dealt = new Map<number, { dmg: number; hits: number }>();
   emitTo(id: number, e: GameEvent): void {
     if (this.players.get(id)?.brain) return;
     const list = this.direct.get(id);
@@ -81,9 +88,11 @@ export class Match {
     return out;
   }
   /** Lets enemy bots react to noise. */
-  hear(pos: Vec3, radius: number, team: Team): void {
+  hear(pos: Vec3, radius: number, from: ServerPlayer): void {
     for (const p of this.players.values()) {
-      if (p.brain && p.alive && p.team !== team && dist(pos, p.sim) < radius) p.brain.onSound(pos);
+      if (!p.brain || !p.alive || p.team === from.team || dist(pos, p.sim) >= radius) continue;
+      p.brain.onSound(pos);
+      if (p.team === Team.CT) this.intel.report(from.id, pos, this.tick);
     }
   }
 
@@ -113,16 +122,20 @@ export class Match {
     this.rosterDirty = true;
   }
   addHuman(name: string, team: Team): ServerPlayer | null {
-    const count = (t: Team): number => this.team(t).filter((p) => !p.brain).length;
+    const count = (t: Team): number => this.team(t).filter((p) => !p.brain || p.away).length;
     const pick = team !== Team.None ? team : count(Team.T) < count(Team.CT) ? Team.T : Team.CT;
     const side = count(pick) < this.opts.teamSize ? pick : enemyOf(pick);
     if (count(side) >= this.opts.teamSize) return null;
     const mates = this.team(side);
     if (mates.length >= this.opts.teamSize) {
-      const bot = mates.find((p) => p.brain);
+      const bot = mates.find((p) => p.brain && !p.away);
       if (bot) this.remove(bot.id);
     }
-    const p = createPlayer(this.freeId(), name, side);
+    // Two people with one name could pass for each other.
+    const taken = new Set([...this.players.values()].map((o) => o.name.toLowerCase()));
+    let own = name;
+    for (let n = 2; taken.has(own.toLowerCase()); n++) own = `${name} ${n}`;
+    const p = createPlayer(this.freeId(), own, side);
     if (this.opts.hiddenSpread) p.spreadKey = secret();
     this.players.set(p.id, p);
     if (this.phase === Phase.Warmup || this.phase === Phase.Buy) this.spawn(p);
@@ -142,6 +155,26 @@ export class Match {
     this.remove(id);
     this.fillBots();
   }
+  /** Keeps the place, weapons, money and score of someone whose connection dropped. A bot plays on for them. */
+  setAway(id: number): void {
+    const p = this.players.get(id);
+    if (!p || p.brain) return;
+    p.away = true;
+    p.queue = [];
+    if (this.opts.bots) {
+      p.brain = new BotBrain(this, p);
+      if (p.alive) p.brain.onSpawn();
+    }
+    this.rosterDirty = true;
+  }
+  /** They are back, with a client that counts its commands from the start again. */
+  comeBack(id: number): ServerPlayer | null {
+    const p = this.players.get(id);
+    if (!p?.away) return null;
+    Object.assign(p, { away: false, brain: null, queue: [], received: 0, ack: 0, starved: 0, busy: 0, viewLag: -1, spreadKey: this.opts.hiddenSpread ? secret() : p.id });
+    this.rosterDirty = true;
+    return p;
+  }
   /** One round from the end, at the latest: not worth joining any more. */
   get nearlyOver(): boolean {
     return Math.max(this.score[Team.T], this.score[Team.CT]) >= RULES.winScore - 1;
@@ -149,7 +182,7 @@ export class Match {
   /** Enemy money stays hidden, as it gives away what they can buy. */
   roster(viewer: Team = Team.None): RosterEntry[] {
     return [...this.players.values()].map((p) => ({
-      id: p.id, name: p.name, team: p.team, bot: p.brain !== null, kills: p.kills, deaths: p.deaths, money: viewer === Team.None || p.team === viewer ? p.money : 0, ping: p.ping, level: p.level,
+      id: p.id, name: p.name, team: p.team, bot: p.brain !== null && !p.away, away: p.away, kills: p.kills, deaths: p.deaths, money: viewer === Team.None || p.team === viewer ? p.money : 0, ping: p.ping, level: p.level,
     }));
   }
 
@@ -266,11 +299,20 @@ export class Match {
     const covered = group === 'head' ? victim.helmet : group !== 'legs';
     const res = applyArmor(raw, victim.armor, WEAPONS[weapon].armorPen, covered);
     victim.armor = res.armor;
-    victim.hp = Math.max(0, victim.hp - res.hp);
+    const lost = Math.min(victim.hp, res.hp);
+    victim.hp -= lost;
     const dead = victim.hp <= 0;
+    if (attacker && attacker !== victim) {
+      const k = attacker.id * 256 + victim.id;
+      const sum = this.dealt.get(k) ?? { dmg: 0, hits: 0 };
+      sum.dmg += lost;
+      sum.hits++;
+      this.dealt.set(k, sum);
+    }
     if (attacker && attacker !== victim) this.emitTo(attacker.id, { k: 'hit', group, dmg: res.hp, kill: dead });
     const from = attacker ? eyePos(attacker.sim) : v3(victim.sim.x - dir.x, victim.sim.y - dir.y, victim.sim.z - dir.z);
-    this.emitTo(victim.id, { k: 'hurt', from, dmg: res.hp });
+    // Being hit tells you the direction, not the exact spot, of someone you cannot see.
+    this.emitTo(victim.id, { k: 'hurt', from: attacker && !this.visibility.knows(victim, attacker) ? coarse(from) : from, dmg: res.hp });
     victim.brain?.onHurt(from);
     if (!dead) return;
 
@@ -283,7 +325,20 @@ export class Match {
     }
     if (this.bomb.carrier === victim.id) this.dropBomb(victim);
     this.emit({ k: 'kill', killer: attacker?.id ?? 0, victim: victim.id, w: weapon, head: group === 'head', wall, dir });
+    this.sendReport(victim);
+    // In warmup everyone keeps coming back, so each life is counted by itself.
+    if (this.phase === Phase.Warmup) for (const k of [...this.dealt.keys()]) if (k % 256 === victim.id || Math.floor(k / 256) === victim.id) this.dealt.delete(k);
     this.rosterDirty = true;
+  }
+  /** Tells one player what they did to each enemy this round and what each did to them. Only sent once it can no longer help. */
+  private sendReport(p: ServerPlayer): void {
+    if (p.brain) return;
+    const none = { dmg: 0, hits: 0 };
+    const rows = [...this.players.values()].filter((o) => o.team !== p.team).map((o) => {
+      const [out, back] = [this.dealt.get(p.id * 256 + o.id) ?? none, this.dealt.get(o.id * 256 + p.id) ?? none];
+      return { id: o.id, dealt: out.dmg, hits: out.hits, taken: back.dmg, hitsTaken: back.hits };
+    }).filter((r) => r.hits || r.hitsTaken);
+    if (rows.length) this.emitTo(p.id, { k: 'report', rows });
   }
 
   private *rewound(shooter: ServerPlayer, viewTick: number): Generator<Target> {
@@ -303,7 +358,7 @@ export class Match {
         const res = traceShot(this.phys, e.origin, e.dir, e.weapon, this.rewound(p, cmd.viewTick));
         if (this.opts.hiddenSpread && !p.brain) p.spreadKey = secret();
         this.emit({ k: 'shot', id: p.id, w: e.weapon, o: e.origin, end: res.end, imp: res.impacts.map((i) => [i.pos, i.normal, i.surface]) });
-        this.hear(e.origin, 45, p.team);
+        this.hear(e.origin, 45, p);
         const victim = res.hit && this.players.get(res.hit.id);
         if (res.hit && victim) {
           this.emit({ k: 'blood', pos: res.hit.pos, dir: e.dir });
@@ -335,12 +390,13 @@ export class Match {
         return;
       case 'land': {
         this.emit({ k: 'sound', id: p.id, s: 'land', pos: at });
-        this.hear(at, 14, p.team);
+        this.hear(at, 26, p);
         if (e.speed > MOVE.safeFall) this.damage(p, null, (e.speed - MOVE.safeFall) * MOVE.fallDamage, 'legs', WeaponId.None, v3(0, 1, 0), false);
         return;
       }
       case 'step':
-        this.hear(at, 16, p.team);
+        // As far as a person hears them.
+        this.hear(at, 24, p);
         this.emit({ k: 'sound', id: p.id, s: 'step', pos: at });
         return;
       case 'reload':
@@ -424,9 +480,12 @@ export class Match {
 
   private startRound(): void {
     this.round++;
+    this.dealt.clear();
+    this.intel.clear();
     if (this.round === RULES.halfRounds + 1) this.swapSides();
     this.grenades.clear();
     this.attackSite = this.rnd() < 0.5 ? 'A' : 'B';
+    this.stack = this.rnd();
     for (const p of this.players.values()) this.spawn(p);
     const ts = this.team(Team.T);
     const carrier = ts[Math.floor(this.rnd() * ts.length)];
@@ -456,6 +515,7 @@ export class Match {
     const lossPay = ECONOMY.lossBase + ECONOMY.lossStep * (this.lossStreak[loser] - 1) + (planted && loser === Team.T ? ECONOMY.plantTeamLoss : 0);
     for (const p of this.players.values()) p.money = Math.min(ECONOMY.max, p.money + (p.team === winner ? winPay : lossPay));
     this.setPhase(Phase.RoundEnd, RULES.roundEnd, winner, reason);
+    for (const p of this.players.values()) if (p.alive) this.sendReport(p);
     this.rosterDirty = true;
   }
 
@@ -593,7 +653,9 @@ export class Match {
     }
     let alive = 0;
     for (const p of this.players.values()) if (p.alive) alive |= 1 << p.id;
-    const showBomb = this.bomb.state !== BombState.Dropped || !me || me.team === Team.T;
+    // While it is carried, `bomb.pos` still holds where it last lay, so that is as secret as a dropped one.
+    const loose = this.bomb.state === BombState.Dropped || this.bomb.state === BombState.Carried;
+    const showBomb = !loose || !me || me.team === Team.T;
     return {
       tick: this.tick, ack: me?.ack ?? 0, phase: this.phase, phaseEnd: this.phaseEnd, round: this.round,
       scoreT: this.score[Team.T], scoreCT: this.score[Team.CT], alive,
@@ -605,7 +667,7 @@ export class Match {
       self: me && me.alive
         ? { sim: me.sim, hp: me.hp, armor: me.armor, helmet: me.helmet, kit: me.kit, money: me.money, canBuy: this.canBuy(me) }
         : null,
-      players, projectiles: this.grenades.net(),
+      players, projectiles: this.grenades.net().filter((g) => !me || this.visibility.seesGrenade(me, g)),
     };
   }
 
