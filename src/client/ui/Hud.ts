@@ -86,6 +86,8 @@ export class Hud {
   private readonly spectate = h('div.spectate');
   private readonly confirm = h('div.confirm');
   private readonly place = h('div.place');
+  private readonly xp = h('div.xp', { role: 'status' });
+  private xpTimer = 0;
   private readonly vitals: HTMLElement;
   private readonly ammo: HTMLElement;
   private readonly tags = h('div.tags');
@@ -111,8 +113,16 @@ export class Hud {
       this.blind, this.vignette, this.hurtLayer, this.tags, this.cross, this.marker,
       h('div.topleft', {}, this.radar.el, this.place, this.money),
       h('div.top', {}, this.squadT, h('div.plate', {}, this.scoreT, this.clock, this.scoreCT, this.fuse), this.squadCT),
-      this.feed, this.vitals, this.ammo, this.prompt, this.progress, this.board, this.confirm, this.spectate, this.banner, this.buy,
+      this.feed, this.vitals, this.ammo, this.prompt, this.progress, this.board, this.confirm, this.spectate, this.banner, this.xp, this.buy,
     );
+  }
+
+  /** Experience from the round just played, under the round's result. `level` is 0 unless a new one was reached. */
+  earned(gain: number, level: number): void {
+    this.xp.replaceChildren(h('b', {}, `+${gain} XP`), ...(level ? [h('span', {}, `You reached level ${level}`)] : []));
+    setClass(this.xp, 'show', true);
+    clearTimeout(this.xpTimer);
+    this.xpTimer = window.setTimeout(() => setClass(this.xp, 'show', false), level ? 5500 : 3500);
   }
 
   set visible(v: boolean) {
@@ -273,9 +283,9 @@ export class Hud {
       h(`section.${team === Team.T ? 't' : 'ct'}` as 'section', {},
         h('header', {}, h('b', {}, String(score)), h('strong', {}, TEAM_NAME[team]), h('span', {}, `${f.roster.filter((r) => r.team === team && f.aliveIds.has(r.id)).length} alive`)),
         h('table', {},
-          h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'Kills'), h('th', {}, 'Deaths'), h('th', {}, 'Money'), h('th', {}, 'Ping'))),
+          h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'Level'), h('th', {}, 'Kills'), h('th', {}, 'Deaths'), h('th', {}, 'Money'), h('th', {}, 'Ping'))),
           h('tbody', {}, ...f.roster.filter((r) => r.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((r) => {
-            const tr = h('tr', {}, h('td', {}, ...(f.aliveIds.has(r.id) ? [] : [glyph('skull', 'Out')]), r.name), h('td', {}, String(r.kills)), h('td', {}, String(r.deaths)), h('td', {}, f.me?.team === team ? dollars(r.money) : ''), h('td', {}, r.bot ? 'Bot' : `${r.ping} ms`));
+            const tr = h('tr', {}, h('td', {}, ...(f.aliveIds.has(r.id) ? [] : [glyph('skull', 'Out')]), r.name), h('td', {}, r.bot ? '' : String(r.level)), h('td', {}, String(r.kills)), h('td', {}, String(r.deaths)), h('td', {}, f.me?.team === team ? dollars(r.money) : ''), h('td', {}, r.bot ? 'Bot' : `${r.ping} ms`));
             setClass(tr, 'you', r.id === f.me?.id);
             setClass(tr, 'out', !f.aliveIds.has(r.id));
             return tr;

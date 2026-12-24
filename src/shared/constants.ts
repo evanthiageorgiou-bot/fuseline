@@ -9,10 +9,12 @@ export const SNAPSHOT_EVERY = 2;
 export const INTERP_TICKS = 5;
 /** Longest rewind the server will honour, no matter what the client claims. */
 export const MAX_REWIND_TICKS = Math.round(0.25 * TICK_RATE);
+/** How much further back than usual one command may ask to look: absorbs jitter, stops picking a convenient moment. */
+export const REWIND_SLACK = 6;
 /** Command budget: how many late commands a client may burst through at once. */
 export const MAX_CMD_BURST = 12;
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const DEFAULT_PORT = 8080;
 export const MAX_PLAYERS = 10;
 

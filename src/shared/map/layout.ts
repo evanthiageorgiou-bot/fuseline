@@ -31,7 +31,7 @@ const mergeCells = (rows: string[], match: (ch: string) => boolean, maxLen: numb
 };
 
 /** Turns the ASCII layout into building masses, a ground slab and per-surface floor patches. */
-export const compileLayout = (layout: string[], cell: number, ox: number, oz: number): Block[] => {
+export const compileLayout = (layout: string[], cell: number, ox: number, oz: number, walls: SurfaceId[]): Block[] => {
   const blocks: Block[] = [];
   const width = layout[0].length * cell;
   const depth = layout.length * cell;
@@ -41,7 +41,6 @@ export const compileLayout = (layout: string[], cell: number, ox: number, oz: nu
     surface: 'paving', visible: false, solid: true, building: false,
   });
 
-  const walls: SurfaceId[] = ['plaster', 'plaster', 'plaster', 'brick', 'plaster', 'concrete'];
   for (const { c, r, w, h } of mergeCells(layout, (ch) => ch === '#', 7)) {
     const seed = hash2(c * 31 + 7, r * 17 + 3);
     const height = 6 + (seed % 5) * 0.75;

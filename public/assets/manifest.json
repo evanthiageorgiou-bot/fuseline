@@ -1,9 +1,10 @@
 {
+  "light": ["saltworks", "drydock"],
   "version": 1,
   "readme": "Every slot is optional. url: null means 'use the procedural fallback' and makes no request. A url that is missing or broken logs one warning and falls back. Paths are relative to this file. See README > Assets for conventions, sources and AI-generator notes.",
   "environment": {
     "hdr": {
-      "url": "sky/day.hdr",
+      "url": "sky/day_light.hdr", "view": "sky/day_view.webp",
       "license": "CC0",
       "source": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky"
     }

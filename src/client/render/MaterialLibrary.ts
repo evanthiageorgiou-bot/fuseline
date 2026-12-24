@@ -38,18 +38,37 @@ export class MaterialLibrary {
   /** Shared by anything that needs cheap large-scale variation. */
   readonly noise = makeNoise();
 
+  /** Swaps in the full-size version of one material's textures. */
+  private readonly upgrades: Array<{ id: MaterialId; apply: (t: Partial<PbrSet>) => void }> = [];
+
+  /** Loads the 512 px version of every surface, which is enough to start with. Call `stream` afterwards for the rest. */
   async load(assets: AssetLoader, onProgress: (done: number) => void): Promise<void> {
-    for (const [i, id] of MATERIAL_IDS.entries()) {
+    let done = 0;
+    await Promise.all(MATERIAL_IDS.map(async (id) => {
       const slot = assets.manifest.textures?.[id];
-      const [map, normalMap, orm] = await Promise.all([assets.texture(slot?.albedo, true), assets.texture(slot?.normal, false), assets.texture(slot?.orm, false)]);
-      const fallback = generatePbr(id);
+      const small = (url: string | null | undefined): string | null | undefined => url?.replace(/^textures\//, 'textures/small/');
+      const [map, normalMap, orm] = await Promise.all([assets.texture(small(slot?.albedo), true), assets.texture(small(slot?.normal), false), assets.texture(small(slot?.orm), false)]);
       // External sets replace the procedural one wholesale so mismatched channels never mix.
       const external = map !== null;
-      const pbr: PbrSet = external ? { map, normalMap: normalMap ?? generatePbr('salt').normalMap, orm: orm ?? fallback.orm } : fallback;
+      const pbr: PbrSet = external ? { map, normalMap: normalMap ?? generatePbr('salt').normalMap, orm: orm ?? generatePbr(id).orm } : generatePbr(id);
       this.tiles.set(id, (external ? slot?.tile : undefined) ?? TILE[id] ?? 1);
       this.materials.set(id, this.build(id, pbr));
-      onProgress((i + 1) / MATERIAL_IDS.length);
-      await new Promise((r) => setTimeout(r));
+      onProgress(++done / MATERIAL_IDS.length);
+    }));
+  }
+
+  /** Fetches the full-size textures one at a time and swaps each in between frames, so neither the network nor the GPU is swamped. */
+  async stream(assets: AssetLoader): Promise<void> {
+    for (const { id, apply } of this.upgrades.splice(0)) {
+      const slot = assets.manifest.textures?.[id];
+      if (!slot?.albedo) continue;
+      for (const [key, url, srgb] of [['map', slot.albedo, true], ['normalMap', slot.normal, false], ['orm', slot.orm, false]] as const) {
+        const t = await assets.texture(url, srgb);
+        // Decoding here keeps it off the frame that first draws with it.
+        if (t?.image instanceof HTMLImageElement) await t.image.decode().catch(() => {});
+        await new Promise((r) => requestAnimationFrame(r));
+        if (t) apply({ [key]: t });
+      }
     }
   }
 
@@ -59,7 +78,18 @@ export class MaterialLibrary {
     const baked = attribute('bakedLight', 'vec4');
     // One fetch of the packed texture feeds three inputs.
     const orm = texture(pbr.orm, uv());
-    const { color, rough } = this.vary(id, { color: texture(pbr.map, uv()).rgb, rough: orm.g });
+    const albedo = texture(pbr.map, uv());
+    this.upgrades.push({
+      id,
+      apply: (t) => {
+        const old = t.map ? albedo.value : t.orm ? orm.value : m.normalMap;
+        if (t.map) albedo.value = t.map;
+        if (t.orm) orm.value = t.orm;
+        if (t.normalMap) m.normalMap = t.normalMap;
+        old?.dispose();
+      },
+    });
+    const { color, rough } = this.vary(id, { color: albedo.rgb, rough: orm.g });
     m.colorNode = color;
     m.roughnessNode = rough;
     m.metalnessNode = orm.b;

@@ -205,6 +205,11 @@ const addCables = (map: MapDef, mb: MeshBuilder): void => {
 export const buildSkyline = (map: MapDef): Mesh => {
   const mb = new MeshBuilder([], () => 1);
   addSkyline(mb);
+  if (map.farSideTurned) {
+    for (const a of [mb.buckets.get('paint')?.pos, mb.buckets.get('paint')?.nrm]) {
+      if (a) for (let i = 0; i < a.length; i += 3) [a[i], a[i + 2]] = [-a[i], -a[i + 2]];
+    }
+  }
   addCables(map, mb);
   const g = new BufferGeometry();
   const k = mb.buckets.get('paint');

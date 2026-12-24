@@ -2,7 +2,11 @@ import { SURFACES } from '../../shared/config/surfaces';
 import { cross, dot, mad, norm, v3, type Vec3 } from '../../shared/math';
 import { pointInBlock, type MapDef } from '../../shared/map/schema';
 import type { PhysicsWorld } from '../../shared/sim/physics';
+import { BakedLight, lightStamp, meshKey } from './BakedLight';
 
+export const SUN = { intensity: 5.2, color: [1, 0.89, 0.73] as [number, number, number] };
+/** Raise this after changing how light is worked out below, then save the light files again (see the README). */
+export const BAKE_VERSION = 1;
 const RAYS = 28;
 /** One fixed set for every vertex: shared directions give smooth gradients where random ones give blotches. */
 const DIRS: Vec3[] = Array.from({ length: RAYS }, (_, i) => {
@@ -21,7 +25,15 @@ const basis = (n: Vec3): [Vec3, Vec3] => {
  * world the game runs on. Cheap stand-in for lightmaps: no UV2, no external baker, always matches the map.
  */
 export class LightBaker {
-  constructor(private readonly phys: PhysicsWorld, private readonly map: MapDef, private readonly sun: { intensity: number; color: [number, number, number] }) {}
+  private readonly sun = SUN;
+  /** Everything baked or loaded so far, for saving to a file. */
+  readonly light: BakedLight;
+
+  /** `saved` is this map's light file, if there is one. Meshes it does not cover are worked out here. */
+  constructor(private readonly phys: PhysicsWorld, private readonly map: MapDef, saved: ArrayBuffer | null = null) {
+    const stamp = lightStamp(map, SUN, BAKE_VERSION);
+    this.light = (saved && BakedLight.read(saved, stamp)) ?? new BakedLight(stamp);
+  }
 
   /** Returns rgb = bounced radiance, a = sky visibility, for one surface point. */
   sample(p: Vec3, n: Vec3, out: Float32Array, at: number, rays = RAYS): boolean {
@@ -80,6 +92,9 @@ export class LightBaker {
 
   /** Bakes arrays of vertices in time slices so the loading screen keeps moving. */
   async bake(positions: Float32Array, normals: Float32Array, onProgress: (f: number) => void): Promise<Float32Array> {
+    const id = meshKey(positions, normals);
+    const known = this.light.get(id);
+    if (known) return known;
     const n = positions.length / 3;
     const out = new Float32Array(n * 4);
     const cache = new Map<string, number>();
@@ -113,6 +128,7 @@ export class LightBaker {
       }
       for (let k = 0; k < 4; k++) out[i * 4 + k] = c ? sum[k] / c : k === 3 ? 0.2 : 0;
     }
+    this.light.set(id, out);
     return out;
   }
 }

@@ -108,7 +108,7 @@ export const decodeInput = (data: Uint8Array): InputCmd[] | null => {
     const out: InputCmd[] = [];
     for (let i = 0; i < n; i++) {
       const c = { seq: r.u32(), buttons: r.u16(), yaw: r.f32(), pitch: r.f32(), select: r.u8(), viewTick: r.f64() };
-      if (!Number.isFinite(c.yaw) || !Number.isFinite(c.pitch) || !Number.isFinite(c.viewTick) || c.select > 8) return null;
+      if (!Number.isFinite(c.yaw) || !Number.isFinite(c.pitch) || !Number.isFinite(c.viewTick) || c.select > 8 || Math.abs(c.yaw) > 1e5) return null;
       c.pitch = Math.fround(clamp(c.pitch, -1.55, 1.55));
       out.push(c);
     }
@@ -178,6 +178,7 @@ export const encodeSnapshot = (s: Snapshot): Uint8Array<ArrayBuffer> => {
   w.f32(s.bomb.y);
   w.f32(s.bomb.z);
   w.u8(Math.round(clamp(s.bomb.progress, 0, 1) * 255));
+  w.u16(s.alive);
   w.u8(s.self ? 1 : 0);
   if (s.self) {
     writeSim(s.self.sim);
@@ -215,6 +216,7 @@ export const decodeSnapshot = (data: Uint8Array): Snapshot | null => {
   if (r.u8() !== MSG_SNAPSHOT) return null;
   const head = { tick: r.u32(), ack: r.u32(), phase: r.u8(), phaseEnd: r.u32(), round: r.u8(), scoreT: r.u8(), scoreCT: r.u8() };
   const bomb = { state: r.u8(), x: r.f32(), y: r.f32(), z: r.f32(), progress: r.u8() / 255 };
+  const alive = r.u16();
   let self: SelfState | null = null;
   if (r.u8()) {
     const sim = readSim(r);
@@ -232,5 +234,5 @@ export const decodeSnapshot = (data: Uint8Array): Snapshot | null => {
   }
   const projectiles: NetProjectile[] = [];
   for (let n = r.u8(); n > 0; n--) projectiles.push({ id: r.u16(), weapon: r.u8(), x: r.f32(), y: r.f32(), z: r.f32() });
-  return { ...head, bomb, self, players, projectiles };
+  return { ...head, bomb, alive, self, players, projectiles };
 };

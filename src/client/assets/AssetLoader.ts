@@ -1,5 +1,5 @@
 import {
-  DataTexture, EquirectangularReflectionMapping, Group, MathUtils, NoColorSpace, RepeatWrapping, SRGBColorSpace, TextureLoader,
+  ClampToEdgeWrapping, DataTexture, EquirectangularReflectionMapping, Group, LinearFilter, MathUtils, NoColorSpace, RepeatWrapping, SRGBColorSpace, TextureLoader,
   type AnimationClip, type Object3D, type Texture,
 } from 'three/webgpu';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -103,6 +103,27 @@ export class AssetLoader {
       t.mapping = EquirectangularReflectionMapping;
       return t;
     });
+  }
+
+  /** Light worked out ahead of time for a map. Null means the game does it while loading, which takes a few seconds. */
+  light(map: string): Promise<ArrayBuffer | null> {
+    if (!this.manifest.light?.includes(map)) return Promise.resolve(null);
+    return this.attempt(`light/${map}.bin`, async (full) => {
+      const res = await fetch(full);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.arrayBuffer();
+    });
+  }
+
+  /** The sky as a picture, brightness squeezed into 0 to 1. Null means the lighting environment is drawn instead. */
+  async skyView(): Promise<Texture | null> {
+    const t = await this.texture(this.manifest.environment?.hdr?.view, false);
+    if (!t) return null;
+    // Mipmaps would leave a seam where the panorama meets itself.
+    t.generateMipmaps = false;
+    t.minFilter = LinearFilter;
+    t.wrapT = ClampToEdgeWrapping;
+    return t;
   }
 
   async sounds(ctx: BaseAudioContext): Promise<Map<string, AudioBuffer>> {

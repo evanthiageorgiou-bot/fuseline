@@ -28,7 +28,10 @@ export interface TextureSlot {
   tile?: number;
 }
 export interface AssetManifest {
-  environment?: { hdr?: { url?: string | null } };
+  /** Maps with a light file in light/. */
+  light?: string[];
+  /** `url` lights the scene; `view` is the picture seen behind it, squeezed into 8 bits by scripts/shrink-assets.py. */
+  environment?: { hdr?: { url?: string | null; view?: string | null } };
   weapons?: Record<string, { view?: ModelSlot; world?: ModelSlot } | undefined>;
   /** WebXR-style hands: one bone per finger joint, 25 per hand. */
   hands?: { left?: ModelSlot; right?: ModelSlot };

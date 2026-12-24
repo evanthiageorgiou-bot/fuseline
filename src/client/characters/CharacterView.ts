@@ -9,6 +9,7 @@ import { Team } from '../../shared/types';
 import type { AssetLoader, ModelAsset } from '../assets/AssetLoader';
 import { FINISH as F, PartBuilder, type Finish } from '../viewmodel/PartBuilder';
 import { Face } from './Face';
+import { Motion } from './Motion';
 import { createWeaponModel, worldMaterial, type WeaponModel } from '../viewmodel/WeaponModels';
 
 /** Interpolated state a character is posed from each frame. */
@@ -129,7 +130,9 @@ interface Leg {
   top: Vector3;
   knee: Vector3;
   foot: Vector3;
-  lift: number;
+  /** Which way this leg's knee and toes point, and how the foot is turned. */
+  front: Vector3;
+  turn: Quaternion;
 }
 interface Arm {
   side: 1 | -1;
@@ -146,6 +149,8 @@ interface Solved {
 }
 
 const FRONT = new Vector3(0, 0.15, -1);
+const UP = new Vector3(0, 1, 0);
+const ease = (t: number): number => t * t * (3 - 2 * t);
 /** Two-bone IK. Clamps the target into reach and returns the middle joint. */
 const joint = (a: Vector3, target: Vector3, l1: number, l2: number, pole: Vector3): Vector3 => {
   const d = target.clone().sub(a);
@@ -159,48 +164,79 @@ const joint = (a: Vector3, target: Vector3, l1: number, l2: number, pole: Vector
 };
 
 /** Joint positions for one frame, in character space (front is -Z), matched to the server hitboxes. Also places the gun. */
-const solvePose = (p: CharacterPose, phase: number, speed: number, mx: number, mz: number, model: WeaponModel | null, k: Proportions): Solved => {
+const solvePose = (p: CharacterPose, m: Motion, mx: number, mz: number, limp: number, onSide: number, model: WeaponModel | null, k: Proportions): Solved => {
   const { duck } = p;
   const h = headCenter({ x: 0, y: 0, z: 0, yaw: 0, duck });
   const head = new Vector3(h.x, h.y, h.z);
-  const stride = clamp(speed * 0.095, 0, 0.42) * (p.grounded ? 1 : 0.35);
-  const bob = p.grounded ? Math.abs(Math.sin(phase)) * 0.028 * clamp(speed / 5, 0, 1) : 0;
   const neck = new Vector3(0, h.y - k.neck, h.z + 0.05);
-  const hip = new Vector3(0, Math.max(neck.y - k.torso, lerp(k.hipStand, k.hipDuck, duck) - bob), 0.03 + 0.09 * duck);
+  const hip = new Vector3(0, Math.max(neck.y - k.torso, Math.max(k.hipDuck * 0.9, lerp(k.hipStand, k.hipDuck, duck) - m.bob - m.crouch)), 0.03 + 0.09 * duck);
   // A real spine has a fixed length: lean the hips back until it fits.
   if (k.torso < 2) hip.z = neck.z + Math.sqrt(Math.max(0, k.torso ** 2 - (neck.y - hip.y) ** 2));
+  // The head stays on its hitbox, so the body leans by moving the hips out from under it.
+  const s = Math.sin(p.yaw);
+  const c = Math.cos(p.yaw);
+  const awake = 1 - limp;
+  hip.x += (m.leanX * c - m.leanZ * s + m.sway) * awake;
+  hip.z += (m.leanX * s + m.leanZ * c) * awake;
 
-  // Legs: the swinging foot lifts while travelling in the direction of motion.
   const legs = ([1, -1] as const).map((side): Leg => {
-    const ph = phase + (side > 0 ? 0 : Math.PI);
-    const swing = Math.cos(ph) * stride;
-    const lift = Math.max(0, -Math.sin(ph)) * stride * 0.55;
-    const top = new Vector3(side * k.legX, hip.y - k.legDrop, hip.z);
-    const foot = new Vector3(side * lerp(0.13, 0.17, duck) + mx * swing, k.ankle + lift, mz * swing + (side > 0 ? 0.13 : -0.12) * (1 - clamp(speed / 2, 0, 1)) + (duck > 0.5 ? side * 0.12 : 0));
-    if (!p.grounded) {
-      foot.y += 0.22;
-      foot.z += side * 0.1 + 0.08;
-    }
-    return { side, top, knee: joint(top, foot, k.thigh, k.shin, FRONT), foot, lift };
+    const step = m.steps[side > 0 ? 0 : 1];
+    const top = new Vector3(side * k.legX + hip.x, hip.y - k.legDrop, hip.z);
+    const round = new Quaternion().setFromAxisAngle(UP, step.yaw * awake);
+    // Resting place: feet apart, the right one a little back, turned as far as the feet lag behind the body.
+    const still = 1 - clamp(Math.hypot(mx, mz) * 2, 0, 1);
+    const foot = new Vector3(side * lerp(0.13, 0.17, duck), 0, (side > 0 ? 0.13 : -0.12) * still + (duck > 0.5 ? side * 0.12 : 0)).applyQuaternion(round);
+    const ground = (1 - m.air) * awake;
+    foot.x += mx * step.along * ground;
+    foot.z += mz * step.along * ground;
+    foot.y = k.ankle + step.lift * ground + Math.max(0, step.roll) * 0.07 * ground;
+    // In the air the leading knee comes up and the other leg trails.
+    foot.y += m.air * (side > 0 ? 0.2 : 0.3) * awake;
+    foot.z += m.air * (side > 0 ? 0.3 : -0.06) * awake;
+    const front = FRONT.clone().applyQuaternion(round);
+    const roll = lerp(step.roll, side > 0 ? 0.8 : 0.35, m.air) * awake;
+    return { side, top, knee: joint(top, foot, k.thigh, k.shin, front), foot, front, turn: round.multiply(new Quaternion().setFromEuler(new Euler(-roll, -side * 0.18, 0))) };
   });
 
+  /** Lying on one side, the upper arm drops across the chest instead of pointing at the sky. */
+  const across = (side: number): Vector3 => new Vector3(-side * 0.02, neck.y - 0.42, neck.z - 0.36);
   // Weapon in front of the shoulder, then both arms reach for it.
   const cls = WEAPONS[p.weapon].cls;
   const long = WEAPONS[p.weapon].slot === 1;
   const reach = long ? 0.3 : cls === 'gun' ? 0.46 : 0.36;
-  const dir = new Vector3(0, Math.sin(p.pitch), -Math.cos(p.pitch));
+  // Breathing, and a barrel that dips a little at a run.
+  const aim = p.pitch + (Math.sin(m.time * 1.7) * 0.012 + m.kick * (long ? 0.09 : 0.2)) * awake;
+  const dir = new Vector3(0, Math.sin(aim), -Math.cos(aim));
   const at = new Vector3(cls === 'gun' ? 0.075 : 0.17, h.y - 0.19 + (long ? 0.015 : 0.05), neck.z).addScaledVector(dir, reach);
   if (cls !== 'gun') at.y -= 0.16;
-  if (p.reloading) at.y -= 0.07;
+  at.addScaledVector(dir, -m.kick * 0.07);
+  at.x -= m.sway * 0.8;
+  const { reload } = m;
+  const busy = reload < 0 ? 0 : clamp(Math.min(reload, 1 - reload) / 0.12, 0, 1);
+  at.y -= 0.07 * busy;
   const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, -1), dir);
-  if (p.reloading) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.5));
+  if (busy) q.multiply(new Quaternion().setFromEuler(new Euler(0.14 * busy, 0, 0.5 * busy)));
+  if (limp) {
+    // The weapon falls away from the shoulder with the arm that held it.
+    at.lerp(new Vector3(0.48, neck.y - 0.42, neck.z + 0.04).lerp(across(1), Math.max(0, -onSide)), limp);
+    q.slerp(new Quaternion().setFromEuler(new Euler(-Math.PI / 2, 0, 1.2)), limp);
+  }
   if (model) {
     model.root.position.copy(at);
     model.root.quaternion.copy(q);
   }
   const grip = (v: readonly [number, number, number]): Vector3 => new Vector3(...v).applyQuaternion(q).add(at);
   const left = model?.handL ? grip(model.handL) : new Vector3(-0.2, neck.y - 0.3, neck.z - 0.24);
-  if (p.reloading) left.y -= 0.12 + Math.sin(phase + performance.now() * 0.008) * 0.05;
+  if (busy) {
+    // Down to the belt with the empty magazine, back up with a full one, then over the top to charge the weapon.
+    const belt = new Vector3(-0.2, hip.y + 0.1, hip.z - 0.12);
+    const toBelt = clamp((reload - 0.16) / 0.18, 0, 1) * (1 - clamp((reload - 0.46) / 0.18, 0, 1));
+    left.lerp(belt, ease(toBelt));
+    const charge = clamp(1 - Math.abs(reload - 0.8) / 0.1, 0, 1);
+    left.y += 0.09 * charge;
+    left.z += 0.1 * charge;
+  }
+  if (limp) left.lerp(new Vector3(-0.42, neck.y - 0.3, neck.z + 0.02).lerp(across(-1), Math.max(0, onSide)), limp);
   const arms = ([1, -1] as const).map((side): Arm => {
     const top = new Vector3(side * k.armX, neck.y - k.armDrop, neck.z + 0.02);
     const hand = side > 0 ? grip(model?.handR ?? [0, 0, 0]) : left;
@@ -210,7 +246,6 @@ const solvePose = (p: CharacterPose, phase: number, speed: number, mx: number, m
 };
 
 const bodies = new Map<Team, BufferGeometry>();
-const UP = new Vector3(0, 1, 0);
 const BACK = new Vector3(0, 0, 1);
 
 /** Fallback humanoid: one skinned draw call, posed entirely by two-bone IK to match the server hitboxes. */
@@ -254,7 +289,7 @@ class ProceduralBody {
       this.aim(u, l.top, l.knee, BACK);
       this.aim(s, l.knee, l.foot, BACK);
       this.bones[f].position.copy(l.foot);
-      this.bones[f].rotation.set(-l.lift * 1.6, -l.side * 0.18, 0);
+      this.bones[f].quaternion.copy(l.turn);
     }
     for (const a of j.arms) {
       const [u, l] = a.side > 0 ? [B.ArmUR, B.ArmLR] : [B.ArmUL, B.ArmLL];
@@ -264,6 +299,7 @@ class ProceduralBody {
   }
 }
 
+const AXIS = new Vector3();
 const SPINE = ['Hips', 'Spine02', 'Spine01', 'Spine2', 'Spine1', 'Spine'];
 /** Orientation with +Y along `dir` and +X along the hinge normal. */
 const frame = (dir: Vector3, normal: Vector3): Quaternion => {
@@ -352,12 +388,11 @@ class HumanoidBody {
     for (const l of j.legs) {
       const s = l.side > 0 ? 'Right' : 'Left';
       const r = this.rest[l.side > 0 ? 'R' : 'L'];
-      const n = FRONT.clone().cross(minus(l.foot, l.top));
+      const n = l.front.clone().cross(minus(l.foot, l.top));
       turn.set(`${s}UpLeg`, frame(minus(l.knee, l.top), n).multiply(r.thigh));
       turn.set(`${s}Leg`, frame(minus(l.foot, l.knee), n).multiply(r.shin));
-      const f = new Quaternion().setFromEuler(new Euler(-l.lift * 1.6, -l.side * 0.18, 0));
-      turn.set(`${s}Foot`, f);
-      turn.set(`${s}ToeBase`, f);
+      turn.set(`${s}Foot`, l.turn);
+      turn.set(`${s}ToeBase`, l.turn);
     }
     for (const a of j.arms) {
       const s = a.side > 0 ? 'Right' : 'Left';
@@ -429,13 +464,15 @@ export class CharacterView {
   private human: HumanoidBody | null = null;
   private gun: WeaponModel | null = null;
   private weapon = WeaponId.None;
-  private phase = Math.random() * 6;
+  private readonly motion = new Motion();
   private speed = 0;
   private vx = 0;
   private vz = 0;
   private last: CharacterPose | null = null;
   private deadFor = -1;
   private fallYaw = 0;
+  /** Small random turn while falling, so no two deaths look alike. */
+  private readonly twist = (Math.random() - 0.5) * 1.1;
   private floor = -Infinity;
 
   constructor(private readonly scene: Scene, readonly team: Team, assets: AssetLoader, seed = 0) {
@@ -479,6 +516,10 @@ export class CharacterView {
     this.fallYaw = dirYaw;
     this.floor = floor;
   }
+  /** They fired: kick the weapon. */
+  fire(): void {
+    this.motion.fire(WEAPONS[this.weapon].slot === 1 ? 0.8 : 1.1);
+  }
   get dead(): boolean {
     return this.deadFor >= 0;
   }
@@ -494,35 +535,46 @@ export class CharacterView {
     }
     this.last = { ...p };
     this.speed = Math.hypot(this.vx, this.vz);
-    this.phase += this.speed * dt * 2.45;
+    const alive = this.deadFor < 0;
+    this.motion.update(dt, {
+      vx: alive ? this.vx : 0, vz: alive ? this.vz : 0, yaw: p.yaw, duck: p.duck, grounded: p.grounded || !alive, reloading: p.reloading && alive, reloadTime: WEAPONS[p.weapon].reload,
+    });
+    let limp = 0;
+    let onSide = 0;
     this.root.position.set(p.x, p.y, p.z);
     this.hold(p.weapon);
 
     if (this.deadFor >= 0) {
       this.deadFor += dt;
-      const t = clamp(this.deadFor / 0.55, 0, 1);
-      const fall = t * t * (3 - 2 * t);
-      // Topple away from the shot, pivoting at the feet.
-      this.root.rotation.y = this.fallYaw;
+      const t = clamp(this.deadFor / 0.62, 0, 1);
+      // Knees go first, then the body follows, picking up speed as it drops.
+      const buckle = ease(clamp(t / 0.55, 0, 1));
+      const fall = clamp((t - 0.12) / 0.88, 0, 1) ** 2;
+      limp = ease(clamp(t / 0.5, 0, 1));
+      this.root.rotation.y = p.yaw + this.twist * fall;
       this.root.position.y = Math.max(Math.min(p.y, this.floor), p.y - 10 * this.deadFor ** 2);
-      // Limp: knees give way, chin and weapon drop.
-      p = { ...p, grounded: true, reloading: false, duck: lerp(p.duck, 0.22, fall), pitch: lerp(p.pitch, -0.95, fall) };
+      p = { ...p, grounded: true, reloading: false, duck: Math.max(p.duck * (1 - fall), 0.62 * buckle * (1 - fall * 0.6)), pitch: lerp(p.pitch, -0.95, limp) };
       if (!this.rig) {
-        this.tilt.rotation.x = -fall * 1.5;
-        this.tilt.position.y = fall * 0.13;
+        // Topple the way the round was travelling, pivoting at the feet: backwards, forwards or sideways.
+        const away = this.fallYaw - this.root.rotation.y;
+        const [px, pz] = [-Math.sin(away), -Math.cos(away)];
+        onSide = px * fall;
+        this.tilt.quaternion.setFromAxisAngle(AXIS.set(pz, 0, -px), fall * 1.5);
+        this.tilt.position.y = fall * lerp(0.13, 0.2, Math.abs(px));
       }
     } else {
       this.root.rotation.y = p.yaw;
-      this.tilt.rotation.x = 0;
+      this.tilt.quaternion.identity();
       this.tilt.position.y = 0;
     }
     const s = Math.sin(p.yaw);
     const c = Math.cos(p.yaw);
     const inv = this.speed > 0.05 ? 1 / this.speed : 0;
+    const going = clamp(this.speed / 0.6, 0, 1);
     const mx = (this.vx * c - this.vz * s) * inv;
     const mz = (this.vx * s + this.vz * c) * inv;
     if (!this.rig) {
-      const j = solvePose(p, this.phase, this.deadFor >= 0 ? 0 : this.speed, mx, mz, this.gun, this.human?.k ?? BLOCKY);
+      const j = solvePose(p, this.motion, mx * going, mz * going, limp, onSide, this.gun, this.human?.k ?? BLOCKY);
       if (this.human) this.human.apply(j, p, distance);
       else this.body?.apply(j, p);
     }

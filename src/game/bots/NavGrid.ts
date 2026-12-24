@@ -1,5 +1,5 @@
 import { dist, dist2d, lerp, type Vec3 } from '../../shared/math';
-import { cellAt, type Zone } from '../../shared/map/schema';
+import { cellAt, type Zone, type MapDef } from '../../shared/map/schema';
 import { MOVE } from '../../shared/config/movement';
 import type { PhysicsWorld } from '../../shared/sim/physics';
 
@@ -30,8 +30,19 @@ export class NavGrid {
   private readonly closed: Uint32Array;
   private run = 0;
 
-  constructor(private readonly phys: PhysicsWorld) {
+  private static readonly cache = new WeakMap<MapDef, NavGrid>();
+  /** Building the graph takes long enough to stall other matches, and it never changes, so matches on one map share it. */
+  static for(phys: PhysicsWorld): NavGrid {
+    let g = NavGrid.cache.get(phys.map);
+    if (!g) NavGrid.cache.set(phys.map, (g = new NavGrid(phys)));
+    return g;
+  }
+
+  private readonly map: MapDef;
+
+  constructor(phys: PhysicsWorld) {
     const { map } = phys;
+    this.map = map;
     this.cols = Math.round((map.cols * map.cell) / CELL);
     this.rows = Math.round((map.rows * map.cell) / CELL);
     this.cells = Array.from({ length: this.cols * this.rows }, () => []);
@@ -57,7 +68,7 @@ export class NavGrid {
         }
       }
     }
-    this.link();
+    this.link(phys);
     this.markMain(this.nearest(map.spawnsT[2].pos));
     this.g = new Float32Array(this.nodes.length);
     this.from = new Int32Array(this.nodes.length);
@@ -69,7 +80,7 @@ export class NavGrid {
     return gx < 0 || gz < 0 || gx >= this.cols || gz >= this.rows ? [] : this.cells[gz * this.cols + gx];
   }
 
-  private link(): void {
+  private link(phys: PhysicsWorld): void {
     this.nodes.forEach((n) => {
       for (const [dx, dz] of DIRS) {
         const step = Math.hypot(dx, dz) * CELL;
@@ -87,7 +98,7 @@ export class NavGrid {
         for (let k = 1; k <= 3; k++) {
           const x = n.x + dx * CELL * k;
           const z = n.z + dz * CELL * k;
-          if (!this.phys.playerFits({ x, y: n.y + 0.1, z }, MOVE.standHeight, 0.3)) break;
+          if (!phys.playerFits({ x, y: n.y + 0.1, z }, MOVE.standHeight, 0.3)) break;
           const below = this.at(n.gx + dx * k, n.gz + dz * k).find((j) => {
             const h = n.y - this.nodes[j].y;
             return h > MOVE.stepHeight && h < 3.4;
@@ -113,7 +124,7 @@ export class NavGrid {
 
   /** Index of the closest node, searching outward from the position. */
   nearest(p: Vec3): number {
-    const { map } = this.phys;
+    const { map } = this;
     const gx = Math.floor((p.x - map.origin.x) / CELL);
     const gz = Math.floor((p.z - map.origin.z) / CELL);
     let best = -1;
@@ -141,7 +152,7 @@ export class NavGrid {
   walkable(a: Vec3, b: Vec3): boolean {
     const d = dist2d(a, b);
     const steps = Math.ceil(d / 0.25);
-    const { map } = this.phys;
+    const { map } = this;
     let y = a.y;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;

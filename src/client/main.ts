@@ -3,13 +3,16 @@ import '@fontsource/barlow-condensed/latin-500.css';
 import '@fontsource/barlow-condensed/latin-600.css';
 import '@fontsource/barlow-condensed/latin-800.css';
 import './ui/styles.css';
-import { Group, InstancedMesh, Matrix4, MeshBasicNodeMaterial, SphereGeometry } from 'three/webgpu';
-import { SALTWORKS as MAP } from '../shared/map/saltworks';
-import { initPhysics, PhysicsWorld } from '../shared/sim/physics';
+import { Group } from 'three/webgpu';
+import { MAPS, type MapId } from '../shared/map/maps';
+import type { Profile } from '../shared/progress';
+import { initPhysics, type PhysicsWorld } from '../shared/sim/physics';
 import { Team } from '../shared/types';
 import { WeaponId } from '../shared/config/weapons';
 import { v3 } from '../shared/math';
+import { accountCode, loadCareer, saveCareer, type CareerKind } from './app/Career';
 import { GameClient } from './app/GameClient';
+import { Level } from './app/Level';
 import { loadSettings } from './app/Settings';
 import { AssetLoader } from './assets/AssetLoader';
 import { AudioEngine } from './audio/AudioEngine';
@@ -19,11 +22,9 @@ import { InputController } from './input/InputController';
 import { Session } from './net/Session';
 import { SocketTransport, WorkerTransport, type Transport } from './net/Transport';
 import { Effects } from './render/Effects';
-import { LightBaker } from './render/LightBaker';
-import { buildMapMesh } from './render/MapMesh';
 import { MaterialLibrary } from './render/MaterialLibrary';
 import { createSky } from './render/Sky';
-import { Stage, SUN } from './render/Stage';
+import { Stage } from './render/Stage';
 import { DebugOverlay } from './ui/DebugOverlay';
 import { Menu } from './ui/Menu';
 import { Viewmodel } from './viewmodel/Viewmodel';
@@ -35,12 +36,15 @@ const need = <T extends HTMLElement>(id: string): T => {
   return el as T;
 };
 
+/** Fetches every model up front, so nothing pops in during play. */
+const fetchModels = (assets: AssetLoader): Promise<unknown> => {
+  const { weapons, characters, hands } = assets.manifest;
+  return Promise.all([loadWorldWeapons(assets), ...[...Object.values(weapons ?? {}).map((w) => w?.view), ...Object.values(characters ?? {}), hands?.left, hands?.right].map((m) => assets.model(m))]);
+};
+
 /** Draws one of everything behind the loading screen, so the first shot or explosion does not stall on shader compilation. */
 const warmUp = async (stage: Stage, assets: AssetLoader, fx: Effects): Promise<void> => {
   const { camera } = stage;
-  const { weapons, characters, hands } = assets.manifest;
-  // Fetch every model now, so nothing pops in during play.
-  await Promise.all([loadWorldWeapons(assets), ...[...Object.values(weapons ?? {}).map((w) => w?.view), ...Object.values(characters ?? {}), hands?.left, hands?.right].map((m) => assets.model(m))]);
   camera.updateMatrixWorld();
   const at = v3(camera.position.x, camera.position.y, camera.position.z - 6);
   const props = new Group();
@@ -84,16 +88,41 @@ const boot = async (): Promise<void> => {
   const input = new InputController(canvas);
   input.sensitivity = settings.sensitivity;
 
-  const enter = async (transport: Transport, team: Team): Promise<void> => {
-    let session: Session;
+  /** Swaps the loaded map. The old one stays until the new one is ready, so the menu always has a scene behind it. */
+  const goTo = async (id: MapId): Promise<PhysicsWorld> => {
+    if (level.id === id) return level.phys;
+    const old = level;
+    const name = MAPS[id].name;
+    menu.loading(`Loading ${name}`, 0);
     try {
-      session = await Session.join(transport, phys, settings.name, team);
+      level = await Level.load(id, stage, sky, view, mats, assets, (f) => menu.loading(`Loading ${name}`, f));
+    } finally {
+      menu.loaded();
+    }
+    fx.enter(level.phys);
+    old.dispose();
+    if (lineup) lineup.map = id;
+    return level.phys;
+  };
+
+  const enter = async (transport: Transport, kind: CareerKind, team: Team, signal?: AbortSignal): Promise<void> => {
+    let session: Session;
+    let last: Profile = loadCareer(kind, settings.name);
+    const profile = (p: Profile): void => {
+      saveCareer(kind, p);
+      if (game) game.earned(last, p);
+      last = p;
+    };
+    try {
+      session = await Session.join(transport, { name: settings.name, team, ...(kind === 'online' ? { code: accountCode() } : {}) }, {
+        current: () => level.phys, level: goTo, profile, queue: (q) => menu.searching(q), signal,
+      });
     } catch (e) {
       transport.close();
       throw e;
     }
     lineup?.hide();
-    game = new GameClient(stage, MAP, phys, assets, audio, input, session, settings, fx, need('hud'));
+    game = new GameClient(stage, level.map, level.phys, assets, audio, input, session, settings, fx, need('hud'));
     transport.onClose = (why) => {
       leave();
       menu.fail(why);
@@ -111,11 +140,12 @@ const boot = async (): Promise<void> => {
   const menu = new Menu(need('menu'), settings, {
     offline: async (team) => {
       audio.resume();
-      await enter(await WorkerTransport.start(settings.difficulty, 5), team);
+      await goTo(settings.map);
+      await enter(await WorkerTransport.start(settings.difficulty, 5, settings.map, loadCareer('bots', settings.name)), 'bots', team);
     },
-    online: async (url, team) => {
+    online: async (url, signal) => {
       audio.resume();
-      await enter(await SocketTransport.connect(url), team);
+      await enter(await SocketTransport.connect(url), 'online', Team.None, signal);
     },
     resume: () => void input.lock(),
     leave,
@@ -132,21 +162,14 @@ const boot = async (): Promise<void> => {
   const [stage] = await Promise.all([Stage.create(canvas, settings.quality, params.has('webgl')), initPhysics(), assets.loadManifest()]);
   const audio = new AudioEngine(assets);
   audio.setVolume(settings.volume);
-  const phys = new PhysicsWorld(MAP);
 
   menu.loading('Painting sky', 0.06);
-  stage.setupLighting(MAP, (await assets.environment()) ?? createSky(MAP.sunDir));
+  // Ask for the models now: they take the longest to arrive and are needed last.
+  const models = fetchModels(assets);
   const mats = new MaterialLibrary();
-  await mats.load(assets, (f) => menu.loading('Generating surface textures', 0.08 + f * 0.37));
-  const baker = new LightBaker(phys, MAP, SUN);
-  stage.scene.add(await buildMapMesh(MAP, mats, assets, baker, (f) => menu.loading('Baking bounce light', 0.45 + f * 0.5)));
-
-  // Glowing tunnel bulbs. Their light is baked; these are just the visible source.
-  const bulbMat = new MeshBasicNodeMaterial({ fog: false });
-  bulbMat.color.setRGB(9, 5.6, 2.4);
-  const bulbs = new InstancedMesh(new SphereGeometry(0.075, 12, 8), bulbMat, MAP.lamps.length);
-  MAP.lamps.forEach((l, i) => bulbs.setMatrixAt(i, new Matrix4().makeTranslation(l.pos.x, l.pos.y + 0.06, l.pos.z)));
-  stage.scene.add(bulbs);
+  const [hdr, view] = await Promise.all([assets.environment(), assets.skyView(), mats.load(assets, (f) => menu.loading('Loading surfaces', 0.08 + f * 0.37))]);
+  const sky = hdr ?? createSky(MAPS[settings.map].sunDir);
+  let level = await Level.load(settings.map, stage, sky, view, mats, assets, (f) => menu.loading(`Loading ${MAPS[settings.map].name}`, 0.45 + f * 0.5));
 
   const debug = new DebugOverlay(stage);
   if (params.has('debug')) debug.toggle();
@@ -166,11 +189,14 @@ const boot = async (): Promise<void> => {
 
   menu.loading('Warming up shaders', 0.97);
   stage.camera.position.set(-3, 6.5, 26);
-  const fx = new Effects(stage, phys);
+  const fx = new Effects(stage, level.phys);
+  await models;
   await warmUp(stage, assets, fx);
   lineup = new Lineup(stage.scene, assets, stage.camera);
+  lineup.map = level.id;
   lineup.show(side);
   menu.show(false);
+  if (settings.quality !== 'low') void mats.stream(assets);
 
   let last = performance.now();
   let skip = 5;
@@ -186,8 +212,20 @@ const boot = async (): Promise<void> => {
     last = now;
   });
 
+  /** Downloads each map's light file, for public/assets/light/. */
+  const saveLight = async (): Promise<void> => {
+    for (const id of Object.keys(MAPS) as MapId[]) {
+      await goTo(id);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([level.lightFile()]));
+      a.download = `${id}.bin`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+  };
+
   // Hook for automated checks and console poking; stripped from production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __fuseline: { stage, input, debug, phys, menu, game: () => game } });
+  if (import.meta.env.DEV) Object.assign(window, { __fuseline: { stage, input, debug, phys: () => level.phys, level: () => level, menu, goTo, saveLight, assets: () => assets, lineup: () => lineup, game: () => game } });
 };
 
 boot().catch((e: unknown) => {

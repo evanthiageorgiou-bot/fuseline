@@ -9,18 +9,6 @@ import { BombState, Btn, eyePos, owns, Phase, Team, type InputCmd } from '../../
 import type { Match } from '../Match';
 import type { ServerPlayer } from '../ServerPlayer';
 
-/** Ways attackers can reach each site, by callout. */
-const ROUTES: Record<'A' | 'B', string[][]> = {
-  A: [['Long'], ['Mid', 'Short'], ['Long']],
-  B: [['Tunnels'], ['Mid', 'B Doors'], ['Lower Tunnel', 'Tunnels']],
-};
-/** Where defenders in each area expect trouble from. */
-const WATCH: Record<string, Vec3[]> = {
-  A: [v3(30, 1.5, -12), v3(18, 3.5, -12)],
-  B: [v3(-25, 1.5, -13), v3(-11, 1.5, -17)],
-  Mid: [v3(0, 1.5, 8), v3(-7, 1.5, 3)],
-};
-
 interface Contact {
   id: number;
   pos: Vec3;
@@ -44,7 +32,7 @@ export class BotBrain {
   private route: string[] = [];
   private hold: Vec3 | null = null;
   private holdUntil = 0;
-  private area = 'Mid';
+  private area: 'A' | 'B' | 'Mid' = 'Mid';
   private contact: Contact | null = null;
   private stance: Stance = 'objective';
   private stanceUntil = 0;
@@ -83,7 +71,7 @@ export class BotBrain {
     this.lookAt = null;
     this.buyAt = match.tick + secs(0.5 + match.rnd() * 2.5);
     const site = match.attackSite;
-    const options = ROUTES[site];
+    const options = match.phys.map.tactics.routes[site];
     this.route = me.team === Team.T ? [...options[Math.floor(match.rnd() * options.length)], `${site} Site`] : [];
     // Defenders split two on each site and one in the middle.
     this.area = (['A', 'B', 'Mid', 'A', 'B'] as const)[match.team(me.team).indexOf(me) % 5] ?? 'Mid';
@@ -383,7 +371,8 @@ export class BotBrain {
   private patrol(z: Zone, seconds: number): Vec3 | null {
     const { match } = this;
     if (!this.hold || match.tick > this.holdUntil) {
-      const angles = WATCH[z.id === 'CT Mid' ? 'Mid' : z.id[0]] ?? WATCH.Mid;
+      const { watch } = match.phys.map.tactics;
+      const angles = z.id === 'CT Mid' ? watch.Mid : z.id === 'A Site' ? watch.A : watch.B;
       this.hold = match.nav.randomIn(z, match.rnd, (n) => angles.some((a) => match.phys.lineOfSight(v3(n.x, n.y + MOVE.standEye, n.z), a)));
       this.holdUntil = match.tick + secs(seconds * (0.7 + match.rnd()));
     }
@@ -397,8 +386,8 @@ export class BotBrain {
     }
     return this.hold;
   }
-  private nearestThreatAngle(area: string): Vec3 {
-    const list = WATCH[area] ?? WATCH.Mid;
+  private nearestThreatAngle(area: 'A' | 'B' | 'Mid'): Vec3 {
+    const list = this.match.phys.map.tactics.watch[area];
     // Alternate between angles every few seconds.
     return list[Math.floor(this.match.tick / secs(3) + this.me.id) % list.length];
   }

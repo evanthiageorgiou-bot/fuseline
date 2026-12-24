@@ -1,6 +1,8 @@
 import { PROTOCOL_VERSION } from '../../shared/constants';
 import { decodeSnapshot, encodeInput } from '../../shared/net/codec';
-import type { BuyItem, GameEvent, RosterEntry, Snapshot } from '../../shared/net/protocol';
+import type { MapId } from '../../shared/map/maps';
+import type { BuyItem, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../../shared/net/protocol';
+import type { Profile } from '../../shared/progress';
 import type { PhysicsWorld } from '../../shared/sim/physics';
 import type { InputCmd, Team } from '../../shared/types';
 import { Interpolation } from './Interpolation';
@@ -9,6 +11,17 @@ import type { Transport } from './Transport';
 
 /** Events about yourself apply at once; events about others wait until the world is drawn at that tick. */
 const IMMEDIATE = new Set<GameEvent['k']>(['hit', 'hurt', 'blind', 'phase', 'bomb', 'kill', 'buy']);
+
+export interface JoinHooks {
+  /** The world already loaded, for a match whose map was chosen here. */
+  current(): PhysicsWorld;
+  /** Loads the map the server picked. */
+  level(id: MapId): Promise<PhysicsWorld>;
+  profile(p: Profile): void;
+  queue?(q: Extract<ServerMsg, { t: 'queue' }>): void;
+  /** Gives up looking. */
+  signal?: AbortSignal;
+}
 
 /** One connection to an authority: handshake, clocks, prediction, interpolation and event timing. */
 export class Session {
@@ -19,28 +32,50 @@ export class Session {
   prediction: Prediction;
   rtt = 0;
   serverTickMs = 0;
+  /** The server keeps spread secret: draw your own impacts from its events. */
+  hiddenSpread = false;
   bytesIn = 0;
   private queue: Array<{ tick: number; e: GameEvent }> = [];
   private pinger = 0;
   onEvent: (e: GameEvent) => void = () => {};
   onRoster: () => void = () => {};
+  onProfile: (p: Profile) => void = () => {};
 
   private constructor(readonly transport: Transport, phys: PhysicsWorld, id: number) {
     this.id = id;
     this.prediction = new Prediction(phys, id);
   }
 
-  static join(transport: Transport, phys: PhysicsWorld, name: string, team: Team): Promise<Session> {
+  /** Joins a match. Offline that is immediate; online the server first finds one, then names the map to load. */
+  static join(transport: Transport, hello: { name: string; team: Team; code?: string }, on: JoinHooks): Promise<Session> {
     return new Promise((resolve, reject) => {
+      let phys: PhysicsWorld | null = null;
+      on.signal?.addEventListener('abort', () => reject(new Error('')));
       transport.onClose = (why) => reject(new Error(why));
       transport.onMsg = (m) => {
-        if (m.t === 'error') reject(new Error(m.msg));
-        if (m.t !== 'welcome') return;
-        const s = new Session(transport, phys, m.id);
-        s.bind();
-        resolve(s);
+        switch (m.t) {
+          case 'error':
+            return reject(new Error(m.msg));
+          case 'queue':
+            return on.queue?.(m);
+          case 'profile':
+            return on.profile(m.profile);
+          case 'match':
+            on.level(m.map).then((p) => {
+              phys = p;
+              transport.sendMsg({ t: 'ready' });
+            }, reject);
+            return;
+          case 'welcome': {
+            const s = new Session(transport, phys ?? on.current(), m.id);
+            s.hiddenSpread = m.hidden === 1;
+            s.onProfile = on.profile;
+            s.bind();
+            resolve(s);
+          }
+        }
       };
-      transport.sendMsg({ t: 'join', v: PROTOCOL_VERSION, name, team });
+      transport.sendMsg({ t: 'join', v: PROTOCOL_VERSION, ...hello });
     });
   }
 
@@ -62,7 +97,7 @@ export class Session {
           break;
         case 'events':
           for (const e of m.list) {
-            if (IMMEDIATE.has(e.k)) this.onEvent(e);
+            if (IMMEDIATE.has(e.k) || (e.k === 'shot' && e.id === this.id)) this.onEvent(e);
             else this.queue.push({ tick: m.tick, e });
           }
           break;
@@ -70,8 +105,10 @@ export class Session {
           this.rtt = performance.now() - m.at;
           this.serverTickMs = m.tickMs;
           break;
-        case 'welcome':
-        case 'error':
+        case 'profile':
+          this.onProfile(m.profile);
+          break;
+        default:
           break;
       }
     };

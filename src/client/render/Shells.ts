@@ -20,7 +20,7 @@ export class Shells {
   private readonly m = new Matrix4();
   onBounce: (pos: Vec3) => void = () => {};
 
-  constructor(scene: Scene, private readonly phys: PhysicsWorld) {
+  constructor(scene: Scene, public phys: PhysicsWorld) {
     this.mesh = new InstancedMesh(new CylinderGeometry(0.0055, 0.006, 0.04, 8), new MeshStandardNodeMaterial({ color: 0xc89a45, metalness: 1, roughness: 0.32 }), CAP);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;

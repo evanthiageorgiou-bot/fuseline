@@ -5,6 +5,7 @@ import { SURFACES } from '../../shared/config/surfaces';
 import { nadeIndex, recoilOffset, WeaponId, WEAPONS } from '../../shared/config/weapons';
 import { clamp, dist, dist2d, lerp, mad, sub, v3, viewDir, wrapAngle, yawTo, type Vec3 } from '../../shared/math';
 import { inZone, type MapDef } from '../../shared/map/schema';
+import { levelOf, type Profile } from '../../shared/progress';
 import { PFlag, type GameEvent, type NetPlayer } from '../../shared/net/protocol';
 import { traceShot, type Target } from '../../shared/sim/ballistics';
 import type { PhysicsWorld } from '../../shared/sim/physics';
@@ -61,6 +62,8 @@ export class GameClient {
     private readonly audio: AudioEngine, private readonly input: InputController, private readonly session: Session, private readonly settings: Settings,
     private readonly fx: Effects, hudRoot: HTMLElement,
   ) {
+    // Feet and impacts sit on surfaces, so aim a little above and stop short of them.
+    audio.blocked = (p) => !phys.lineOfSight(stage.camera.position, v3(p.x, p.y + 0.4, p.z));
     this.fx.shells.onBounce = (p) => audio.shell(p);
     this.hud = new Hud(hudRoot, map);
     this.hud.visible = true;
@@ -175,12 +178,13 @@ export class GameClient {
         view.onFire();
         audio.gunshot(e.weapon, null);
         const muzzle = view.muzzle(new Vector3());
-        const res = traceShot(this.phys, e.origin, e.dir, e.weapon, this.enemyTargets());
         const size = (FLASH_SIZE[e.weapon] ?? 0.3) * Viewmodel.scale * 1.15;
         const d = viewDir(this.input.yaw, this.input.pitch);
         this.fx.muzzleFlash(muzzle, d, sim.ads > 0.6 ? size * 0.55 : size, mad(e.origin, d, 0.9));
-        if (this.shotCount++ % 2 === 0) this.fx.tracer(mad(muzzle, d, 0.6), res.end, true);
-        for (const i of res.impacts) this.impact(i.pos, i.normal, i.surface);
+        if (!this.session.hiddenSpread) {
+          const res = traceShot(this.phys, e.origin, e.dir, e.weapon, this.enemyTargets());
+          this.ownShot(res.end, res.impacts.map((i) => [i.pos, i.normal, i.surface]));
+        }
         const right = v3(Math.cos(this.input.yaw), 0, -Math.sin(this.input.yaw));
         const port = view.ejectPort(new Vector3());
         const v = 1.5 + Math.random() * 0.6;
@@ -221,6 +225,11 @@ export class GameClient {
         audio.swing(null);
     }
   }
+  /** Tracer and marks of the local player's round, once it is known where it went. */
+  private ownShot(end: Vec3, impacts: Array<[Vec3, Vec3, keyof typeof SURFACES]>): void {
+    if (this.shotCount++ % 2 === 0) this.fx.tracer(mad(this.view.muzzle(new Vector3()), viewDir(this.input.yaw, this.input.pitch), 0.6), end, true);
+    for (const [pos, normal, surface] of impacts) this.impact(pos, normal, surface);
+  }
   private footAt(p: Vec3): 'hard' | 'soft' | 'wood' | 'metal' {
     const hit = this.phys.raycast(v3(p.x, p.y + 0.3, p.z), v3(0, -1, 0), 1);
     return hit ? SURFACES[hit.surface].footstep : 'hard';
@@ -246,9 +255,13 @@ export class GameClient {
     const eye = this.stage.camera.position;
     switch (e.k) {
       case 'shot': {
-        if (e.id === session.id) return;
+        if (e.id === session.id) {
+          if (session.hiddenSpread) this.ownShot(e.end, e.imp);
+          return;
+        }
         const c = this.players.get(e.id);
-        const muzzle: Vec3 = c ? c.muzzle(new Vector3()) : e.o;
+        const muzzle: Vec3 = c && this.remote.some((p) => p.id === e.id) ? c.muzzle(new Vector3()) : e.o;
+        c?.fire();
         const d = sub(e.end, e.o);
         const l = Math.hypot(d.x, d.y, d.z) || 1;
         const dir = v3(d.x / l, d.y / l, d.z / l);
@@ -345,6 +358,12 @@ export class GameClient {
     else if (phase === Phase.Live) hud.buyOpen = false;
   }
 
+  /** New totals arrived: say what was gained, and shout about a new level. */
+  earned(before: Profile, now: Profile): void {
+    const gain = now.xp - before.xp;
+    if (gain > 0) this.hud.earned(gain, levelOf(now.xp) > levelOf(before.xp) ? levelOf(now.xp) : 0);
+  }
+
   // --- Entities ----------------------------------------------------------------------------------------------------------------------
   private updatePlayers(dt: number, hideId: number): void {
     const seen = new Set<number>();
@@ -372,6 +391,9 @@ export class GameClient {
     }
     for (const [id, c] of this.players) {
       if (seen.has(id)) continue;
+      // Out of view: the server stopped sending them. Keep the model ready for when they come back.
+      c.visible = false;
+      if (this.session.roster.has(id)) continue;
       c.dispose();
       this.players.delete(id);
     }
@@ -490,6 +512,7 @@ export class GameClient {
         if (!this.phys.blocked(p, d, 20)) open++;
       }
       this.ambient = lerp(0.14, 1, open / 9);
+      this.audio.surroundings(clamp((open / 9) * 1.6, 0, 1));
     }
     viewAmbient.value += (this.ambient - viewAmbient.value) * (1 - Math.exp(-dt * 7));
   }
@@ -533,7 +556,7 @@ export class GameClient {
     const cam = this.stage.camera;
     const here = sim ?? cam.position;
     const roster = [...session.roster.values()];
-    const alive = new Set(latest.players.filter((p) => p.flags & PFlag.Alive).map((p) => p.id));
+    const alive = new Set(roster.filter((r) => latest.alive & (1 << r.id)).map((r) => r.id));
     if (latest.self) alive.add(session.id);
 
     let prompt: string | null = null;

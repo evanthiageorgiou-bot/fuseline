@@ -59,6 +59,17 @@ export interface MapDef {
   spawnsCT: Spawn[];
   lamps: Lamp[];
   sunDir: Vec3;
+  tactics: Tactics;
+  /** Turns the distant scenery half way round, so two maps do not share a horizon. */
+  farSideTurned?: boolean;
+}
+
+/** What bots know about a map. Names are callout ids; every map needs 'A Site', 'B Site' and 'CT Mid'. */
+export interface Tactics {
+  /** Ways attackers can reach each site. */
+  routes: Record<'A' | 'B', string[][]>;
+  /** Where defenders in each area expect trouble from. */
+  watch: Record<'A' | 'B' | 'Mid', Vec3[]>;
 }
 
 export const inZone = (z: Zone, p: Vec3): boolean =>

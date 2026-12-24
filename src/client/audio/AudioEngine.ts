@@ -24,11 +24,17 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private wet!: GainNode;
+  private yard!: GainNode;
+  private tunnel!: GainNode;
+  private left = false;
   private noise!: AudioBuffer;
   private samples = new Map<string, AudioBuffer>();
   private volume = 0.7;
   private ringUntil = 0;
   private voices = 0;
+
+  /** Set by the game: true when level geometry stands between the listener and a point. */
+  blocked: (pos: Vec3) => boolean = () => false;
 
   constructor(private readonly assets: AssetLoader) {}
 
@@ -53,20 +59,41 @@ export class AudioEngine {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
-    // Impulse response of a walled yard: a few discrete slaps, then a short diffuse tail.
+    this.wet = ctx.createGain();
+    this.wet.gain.value = 0.4;
+    // Two spaces, crossfaded by how much sky is overhead. A walled yard: a few discrete slaps, then a short diffuse tail.
+    this.yard = this.space(1.4, 4.5, 0.35, [[0.021, 0.8], [0.043, 0.6], [0.071, 0.5], [0.118, 0.32]], 9000);
+    // A roofed passage: reflections arrive at once and pile up into a longer, darker tail.
+    this.tunnel = this.space(2, 3, 0.6, [[0.007, 0.9], [0.013, 0.8], [0.019, 0.75], [0.031, 0.6], [0.044, 0.5]], 2600);
+    this.tunnel.gain.value = 0;
+    void this.assets.sounds(ctx).then((s) => (this.samples = s));
+  }
+
+  /** One reverb: noise that decays, a few early echoes, and a ceiling on how bright it is. */
+  private space(seconds: number, decay: number, level: number, echoes: Array<[number, number]>, bright: number): GainNode {
+    const ctx = this.ctx as AudioContext;
     const rate = ctx.sampleRate;
-    const ir = ctx.createBuffer(2, rate * 1.4, rate);
+    const ir = ctx.createBuffer(2, rate * seconds, rate);
     for (let c = 0; c < 2; c++) {
       const x = ir.getChannelData(c);
-      for (let i = 0; i < x.length; i++) x[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / x.length, 4.5) * 0.35;
-      for (const [t, g] of [[0.021, 0.8], [0.043, 0.6], [0.071, 0.5], [0.118, 0.32]]) x[Math.floor((t + c * 0.004) * rate)] += g;
+      for (let i = 0; i < x.length; i++) x[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / x.length, decay) * level;
+      for (const [t, g] of echoes) x[Math.floor((t + c * 0.004) * rate)] += g;
     }
     const conv = ctx.createConvolver();
     conv.buffer = ir;
-    this.wet = ctx.createGain();
-    this.wet.gain.value = 0.4;
-    this.wet.connect(conv).connect(this.master);
-    void this.assets.sounds(ctx).then((s) => (this.samples = s));
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = bright;
+    const g = ctx.createGain();
+    this.wet.connect(conv).connect(tone).connect(g).connect(this.master);
+    return g;
+  }
+  /** How open the listener's surroundings are, 0 under a roof to 1 under the sky. */
+  surroundings(open: number): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.yard.gain.setTargetAtTime(open, t, 0.25);
+    this.tunnel.gain.setTargetAtTime(1 - open, t, 0.25);
   }
 
   setVolume(v: number): void {
@@ -117,9 +144,12 @@ export class AudioEngine {
       pan.positionZ.value = pos.z;
       const air = ctx.createBiquadFilter();
       air.type = 'lowpass';
-      const l = ctx.listener;
-      const d = l.positionX ? Math.hypot(pos.x - l.positionX.value, pos.y - l.positionY.value, pos.z - l.positionZ.value) : 10;
-      air.frequency.value = Math.max(900, 19000 * Math.exp(-d / 26));
+      const d = this.distance(pos);
+      const open = Math.max(900, 19000 * Math.exp(-d / 26));
+      // Behind a wall the highs go and the level drops, so a sound from the next street no longer seems to be in this one.
+      const muffled = d > 1 && this.blocked(pos);
+      air.frequency.value = muffled ? Math.min(open, 1100) : open;
+      if (muffled) g.gain.value = gain * 0.7;
       g.connect(air).connect(pan);
       tail = pan;
     }
@@ -130,6 +160,10 @@ export class AudioEngine {
       tail.connect(send).connect(this.wet);
     }
     return g;
+  }
+  private distance(p: Vec3): number {
+    const l = this.ctx?.listener;
+    return l?.positionX ? Math.hypot(p.x - l.positionX.value, p.y - l.positionY.value, p.z - l.positionZ.value) : 10;
   }
   private sample(key: string, out: AudioNode): boolean {
     const buf = this.samples.get(key);
@@ -175,12 +209,14 @@ export class AudioEngine {
   gunshot(w: WeaponId, pos: Vec3 | null): void {
     const v = GUN[w];
     if (!v) return;
-    const out = this.bus(pos, v.gain * (pos ? 1.5 : 0.62), 9, 0.65, 1);
+    // Far away the crack fades and what is left is mostly the thump and its echo off the buildings.
+    const far = pos ? Math.min(1, this.distance(pos) / 45) : 0;
+    const out = this.bus(pos, v.gain * (pos ? 1.5 : 0.62), 9, 0.65 + far * 0.9, 1.4);
     if (!out || this.sample(`${WEAPONS[w].key}.fire`, out)) return;
     const r = 0.95 + Math.random() * 0.1;
-    this.burst(out, 0, 0.028, 1.5, 'highpass', v.crack * r);
+    this.burst(out, 0, 0.028, 1.5 * (1 - far * 0.75), 'highpass', v.crack * r);
     this.burst(out, 0, 0.11, 1.5, 'bandpass', v.body * r, 0.6, v.body * 0.4);
-    this.burst(out, 0.012, v.tail, 0.5, 'lowpass', 1900 * r, 0.5, 260);
+    this.burst(out, 0.012, v.tail * (1 + far), 0.5, 'lowpass', 1900 * r, 0.5, 260);
     this.tone(out, 0, 0.12, 1.3, v.thump * r, 42);
     // Action cycling, only audible up close.
     if (!pos) {
@@ -218,17 +254,28 @@ export class AudioEngine {
     if (out) this.burst(out, 0, 0.17, 0.6, 'bandpass', 700, 1.6, 2600);
   }
   footstep(kind: Foot, pos: Vec3 | null, gain = 1): void {
-    const out = this.bus(pos, (pos ? 0.95 : 0.22) * gain, 3.4, 0.12, 0.3);
+    const out = this.bus(pos, (pos ? 0.95 : 0.22) * gain, 3.4, 0.16, 0.4);
     if (!out || this.sample(`step.${kind}`, out)) return;
-    const r = 0.88 + Math.random() * 0.24;
+    // Left and right boots differ slightly, and no two steps land quite alike.
+    this.left = !this.left;
+    const r = (0.9 + Math.random() * 0.2) * (this.left ? 0.96 : 1.04);
+    const toe = 0.045 + Math.random() * 0.02;
     if (kind === 'metal') {
-      this.tone(out, 0, 0.16, 0.22, 430 * r, 380 * r, 'triangle');
-      this.tone(out, 0, 0.11, 0.12, 1130 * r, 1090 * r);
+      // Sheet metal rings at frequencies that are not multiples of each other.
+      for (const [f, g, d] of [[212, 0.3, 0.24], [430, 0.2, 0.18], [1130, 0.1, 0.12], [1870, 0.05, 0.08]]) this.tone(out, 0, d, g, f * r, f * r * 0.96, 'triangle');
     }
-    if (kind === 'wood') this.tone(out, 0, 0.09, 0.55, 190 * r, 95);
+    if (kind === 'wood') {
+      this.tone(out, 0, 0.09, 0.55, 190 * r, 95);
+      this.tone(out, toe, 0.06, 0.25, 260 * r, 140);
+    }
+    // Heel, then the sole coming down after it.
     this.tone(out, 0, 0.055, 0.55, 105 * r, 55);
-    this.burst(out, 0, 0.05, kind === 'soft' ? 0.35 : 0.65, 'lowpass', 1500 * r, 0.6, 400);
-    this.burst(out, 0.018, kind === 'soft' ? 0.13 : 0.06, 0.26, 'bandpass', 3600 * r, 0.7);
+    this.burst(out, 0, 0.045, kind === 'soft' ? 0.35 : 0.65, 'lowpass', 1500 * r, 0.6, 400);
+    this.burst(out, toe, 0.05, kind === 'soft' ? 0.2 : 0.36, 'bandpass', 2100 * r, 0.8, 900);
+    if (kind === 'soft') this.burst(out, 0.01, 0.16, 0.3, 'bandpass', 3600 * r, 0.7);
+    // Grit under the boot, and now and then the kit shifting.
+    else for (let i = 0; i < 3; i++) this.burst(out, toe + Math.random() * 0.05, 0.012, 0.16, 'bandpass', 4200 + Math.random() * 2600, 2);
+    if (Math.random() < 0.4) this.burst(out, 0.02, 0.07, 0.07, 'bandpass', 5200 * r, 1.5);
   }
   jump(pos: Vec3 | null): void {
     const out = this.bus(pos, pos ? 0.45 : 0.18, 3, 0.05, 0.3);

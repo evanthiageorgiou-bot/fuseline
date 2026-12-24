@@ -1,3 +1,5 @@
+import type { MapId } from '../../shared/map/maps';
+import type { Profile } from '../../shared/progress';
 import type { ClientMsg, ServerMsg } from '../../shared/net/protocol';
 
 /** A two-way ordered channel to an authority. The game client cannot tell which kind it is using. */
@@ -75,7 +77,7 @@ export class WorkerTransport implements Transport {
 
   private constructor(private readonly worker: Worker) {}
 
-  static start(difficulty: number, teamSize: number): Promise<WorkerTransport> {
+  static start(difficulty: number, teamSize: number, map: MapId, profile: Profile): Promise<WorkerTransport> {
     return new Promise((resolve, reject) => {
       const worker = new Worker(new URL('../worker/offline.worker.ts', import.meta.url), { type: 'module' });
       const t = new WorkerTransport(worker);
@@ -85,7 +87,7 @@ export class WorkerTransport implements Transport {
         else if (e.data instanceof ArrayBuffer) t.onBinary(new Uint8Array(e.data));
         else resolve(t);
       };
-      worker.postMessage({ ctl: 'start', difficulty, teamSize });
+      worker.postMessage({ ctl: 'start', difficulty, teamSize, map, profile });
     });
   }
   send(d: Uint8Array<ArrayBuffer>): void {

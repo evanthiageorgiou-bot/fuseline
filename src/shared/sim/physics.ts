@@ -173,6 +173,10 @@ export class PhysicsWorld {
   removeBody(b: RAPIER.RigidBody): void {
     this.world.removeRigidBody(b);
   }
+  /** Frees the WebAssembly memory, which the garbage collector cannot see. */
+  dispose(): void {
+    this.world.free();
+  }
   /** Advances rigid bodies. The level itself never moves. */
   step(): void {
     this.world.step();

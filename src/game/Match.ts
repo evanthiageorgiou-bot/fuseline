@@ -1,4 +1,4 @@
-import { MAX_CMD_BURST, MAX_REWIND_TICKS, secs, TICK_RATE } from '../shared/constants';
+import { MAX_CMD_BURST, MAX_REWIND_TICKS, REWIND_SLACK, secs, TICK_RATE } from '../shared/constants';
 import { MOVE } from '../shared/config/movement';
 import { ECONOMY, RULES } from '../shared/config/rules';
 import { gunIndex, nadeIndex, WeaponId, WEAPONS } from '../shared/config/weapons';
@@ -16,6 +16,7 @@ import { NavGrid } from './bots/NavGrid';
 import { Grenades } from './Grenades';
 import { LagCompensation } from './LagCompensation';
 import { createPlayer, giveWeapon, refillAmmo, type ServerPlayer } from './ServerPlayer';
+import { Visibility } from './Visibility';
 
 export interface MatchOptions {
   /** Players per side. Bots fill empty places when `bots` is true. */
@@ -24,7 +25,11 @@ export interface MatchOptions {
   seed: number;
   /** 0 easy .. 1 hard. */
   difficulty: number;
+  /** Keep bullet spread unpredictable to clients. On for servers; offline there is nobody to cheat. */
+  hiddenSpread?: boolean;
 }
+
+const secret = (): number => crypto.getRandomValues(new Uint32Array(1))[0];
 
 const BOT_NAMES = ['Brine', 'Halite', 'Gull', 'Tarn', 'Sluice', 'Kiln', 'Marsh', 'Cobble', 'Winch', 'Ledger', 'Osprey', 'Dredge'];
 
@@ -42,6 +47,7 @@ export class Match {
   readonly players = new Map<number, ServerPlayer>();
   readonly grenades: Grenades;
   readonly nav: NavGrid;
+  readonly visibility = new Visibility(this);
   readonly rnd: () => number;
   rosterDirty = true;
 
@@ -52,7 +58,7 @@ export class Match {
 
   constructor(readonly phys: PhysicsWorld, readonly opts: MatchOptions) {
     this.rnd = mulberry32(opts.seed);
-    this.nav = new NavGrid(phys);
+    this.nav = NavGrid.for(phys);
     this.grenades = new Grenades(this);
     this.fillBots();
   }
@@ -117,6 +123,7 @@ export class Match {
       if (bot) this.remove(bot.id);
     }
     const p = createPlayer(this.freeId(), name, side);
+    if (this.opts.hiddenSpread) p.spreadKey = secret();
     this.players.set(p.id, p);
     if (this.phase === Phase.Warmup || this.phase === Phase.Buy) this.spawn(p);
     this.rosterDirty = true;
@@ -128,15 +135,21 @@ export class Match {
     if (this.bomb.carrier === id) this.dropBomb(p);
     this.players.delete(id);
     this.lag.forget(id);
+    this.visibility.forget(id);
     this.rosterDirty = true;
   }
   removeHuman(id: number): void {
     this.remove(id);
     this.fillBots();
   }
-  roster(): RosterEntry[] {
+  /** One round from the end, at the latest: not worth joining any more. */
+  get nearlyOver(): boolean {
+    return Math.max(this.score[Team.T], this.score[Team.CT]) >= RULES.winScore - 1;
+  }
+  /** Enemy money stays hidden, as it gives away what they can buy. */
+  roster(viewer: Team = Team.None): RosterEntry[] {
     return [...this.players.values()].map((p) => ({
-      id: p.id, name: p.name, team: p.team, bot: p.brain !== null, kills: p.kills, deaths: p.deaths, money: p.money, ping: p.ping,
+      id: p.id, name: p.name, team: p.team, bot: p.brain !== null, kills: p.kills, deaths: p.deaths, money: viewer === Team.None || p.team === viewer ? p.money : 0, ping: p.ping, level: p.level,
     }));
   }
 
@@ -243,6 +256,7 @@ export class Match {
     p.busy = 0;
     p.blindUntil = 0;
     this.lag.forget(p.id);
+    this.visibility.forget(p.id);
     p.brain?.onSpawn();
   }
 
@@ -273,7 +287,8 @@ export class Match {
   }
 
   private *rewound(shooter: ServerPlayer, viewTick: number): Generator<Target> {
-    const t = clamp(viewTick, this.tick - MAX_REWIND_TICKS, this.tick);
+    const usual = shooter.brain || shooter.viewLag < 0 ? MAX_REWIND_TICKS : shooter.viewLag + REWIND_SLACK;
+    const t = clamp(viewTick, this.tick - Math.min(MAX_REWIND_TICKS, usual), this.tick);
     for (const p of this.players.values()) {
       if (!p.alive || p.team === shooter.team) continue;
       const pose = this.lag.poseAt(p.id, t);
@@ -286,6 +301,7 @@ export class Match {
     switch (e.k) {
       case 'shot': {
         const res = traceShot(this.phys, e.origin, e.dir, e.weapon, this.rewound(p, cmd.viewTick));
+        if (this.opts.hiddenSpread && !p.brain) p.spreadKey = secret();
         this.emit({ k: 'shot', id: p.id, w: e.weapon, o: e.origin, end: res.end, imp: res.impacts.map((i) => [i.pos, i.normal, i.surface]) });
         this.hear(e.origin, 45, p.team);
         const victim = res.hit && this.players.get(res.hit.id);
@@ -524,7 +540,7 @@ export class Match {
     p.buttons = cmd.buttons;
     p.sim.frozen = this.phase === Phase.Buy || this.phase === Phase.MatchEnd || p.busy > 0;
     const events: SimEvent[] = [];
-    stepPlayer(p.sim, cmd, p.id, this.phys, events);
+    stepPlayer(p.sim, cmd, p.spreadKey, this.phys, events);
     for (const e of events) this.handleSimEvent(p, e, cmd);
     this.updateBusy(p);
   }
@@ -548,7 +564,10 @@ export class Match {
       p.starved = 0;
       while (p.queue.length && p.budget > 0) {
         p.budget--;
-        this.runCommand(p, p.queue.shift() as InputCmd);
+        const cmd = p.queue.shift() as InputCmd;
+        const lag = clamp(this.tick - cmd.viewTick, 0, MAX_REWIND_TICKS);
+        p.viewLag = p.viewLag < 0 ? lag : p.viewLag + (lag - p.viewLag) * 0.03;
+        this.runCommand(p, cmd);
       }
     }
     this.grenades.update();
@@ -563,6 +582,7 @@ export class Match {
     for (const p of this.players.values()) {
       if (p.id === id && p.alive) continue;
       const friendly = !me || p.team === me.team;
+      if (me && !this.visibility.knows(me, p)) continue;
       players.push({
         id: p.id, x: p.sim.x, y: p.sim.y, z: p.sim.z, yaw: p.yaw, pitch: p.pitch, duck: p.sim.duck, weapon: p.sim.active,
         // Enemy health and bomb possession are not the client's business.
@@ -571,10 +591,12 @@ export class Match {
           (p.sim.onLadder ? PFlag.Ladder : 0) | (p.busy > 0 ? PFlag.Busy : 0) | (friendly && this.bomb.carrier === p.id ? PFlag.Bomb : 0),
       });
     }
+    let alive = 0;
+    for (const p of this.players.values()) if (p.alive) alive |= 1 << p.id;
     const showBomb = this.bomb.state !== BombState.Dropped || !me || me.team === Team.T;
     return {
       tick: this.tick, ack: me?.ack ?? 0, phase: this.phase, phaseEnd: this.phaseEnd, round: this.round,
-      scoreT: this.score[Team.T], scoreCT: this.score[Team.CT],
+      scoreT: this.score[Team.T], scoreCT: this.score[Team.CT], alive,
       bomb: {
         state: showBomb ? this.bomb.state : BombState.Carried,
         ...(showBomb ? this.bomb.pos : v3()),

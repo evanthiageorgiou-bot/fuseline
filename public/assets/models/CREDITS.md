@@ -1,6 +1,6 @@
 # Model credits
 
-All files were resized, simplified and re-exported by `scripts/prepare-models.mjs` and `scripts/prepare-environment.mjs`.
+All files were resized, simplified and re-exported by `scripts/prepare-models.mjs` and `scripts/prepare-environment.mjs`, then recompressed by `scripts/shrink-assets.py`.
 
 | File | Original | Author | Licence |
 |---|---|---|---|
@@ -18,7 +18,7 @@ All files were resized, simplified and re-exported by `scripts/prepare-models.mj
 | `shutter.glb` | [rollershutter_door](https://polyhaven.com/a/rollershutter_door) | Poly Haven | CC0 |
 | `utility_box.glb` | [utility_box_01](https://polyhaven.com/a/utility_box_01) | Poly Haven | CC0 |
 | `machete.glb` | [machete](https://polyhaven.com/a/machete) | Poly Haven | CC0 |
-| `../sky/day.hdr` | [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Poly Haven | CC0 |
+| `../sky/day_light.hdr`, `../sky/day_view.webp` | [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Poly Haven | CC0 |
 | `../textures/plaster_*` | [white_plaster_02](https://polyhaven.com/a/white_plaster_02) | Poly Haven | CC0 |
 | `../textures/brick_*` | [castle_brick_02_red](https://polyhaven.com/a/castle_brick_02_red) | Poly Haven | CC0 |
 | `../textures/concrete_*` | [concrete_wall_007](https://polyhaven.com/a/concrete_wall_007) | Poly Haven | CC0 |

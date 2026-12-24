@@ -1,5 +1,6 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
 import { WeaponId } from '../../shared/config/weapons';
+import type { MapId } from '../../shared/map/maps';
 import { Team } from '../../shared/types';
 import type { AssetLoader } from '../assets/AssetLoader';
 import { CharacterView } from './CharacterView';
@@ -14,8 +15,6 @@ interface Mark {
   weapon: WeaponId;
 }
 interface Shot {
-  /** Squad centre on the map. Every squad faces +Z, into the sun and the camera. */
-  at: [number, number];
   distance: number;
   marks: Mark[];
 }
@@ -26,21 +25,27 @@ const squad = (team: Team): Mark[] => [
 ];
 const SHOTS: Record<Team, Shot> = {
   [Team.None]: {
-    at: [0.4, 20.6],
     distance: 5,
     marks: [
       { team: Team.T, x: -0.62, z: 0, yaw: 0.35, weapon: WeaponId.Rifle },
       { team: Team.CT, x: 0.62, z: 0, yaw: -0.35, weapon: WeaponId.Rifle },
     ],
   },
-  [Team.T]: { at: [0.4, 20.6], distance: 5.2, marks: squad(Team.T) },
-  [Team.CT]: { at: [29.2, -21.6], distance: 5.2, marks: squad(Team.CT) },
+  [Team.T]: { distance: 5.2, marks: squad(Team.T) },
+  [Team.CT]: { distance: 5.2, marks: squad(Team.CT) },
+};
+
+/** Squad centre on each map. Every squad faces +Z, into the sun and the camera. */
+const PLACES: Record<MapId, Record<Team, [number, number]>> = {
+  saltworks: { [Team.None]: [0.4, 20.6], [Team.T]: [0.4, 20.6], [Team.CT]: [29.2, -21.6] },
+  drydock: { [Team.None]: [-1.2, 23], [Team.T]: [-1.2, 23], [Team.CT]: [-21.6, -22.4] },
 };
 
 /** The soldiers standing behind the main menu, and the camera that frames them beside the menu's text. */
 export class Lineup {
   private readonly people = new Map<Team, Array<{ mark: Mark; view: CharacterView }>>();
   private shot: Team = Team.None;
+  map: MapId = 'saltworks';
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
   private px = 0;
   private py = 0;
@@ -69,7 +74,8 @@ export class Lineup {
 
   update(dt: number): void {
     const { camera } = this;
-    const { at, distance } = SHOTS[this.shot];
+    const { distance } = SHOTS[this.shot];
+    const at = PLACES[this.map][this.shot];
     const still = this.calm.matches;
     if (!still) this.time += dt;
     const k = 1 - Math.exp(-dt * 4);

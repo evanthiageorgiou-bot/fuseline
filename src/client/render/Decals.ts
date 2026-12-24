@@ -49,7 +49,7 @@ export class Decals {
   private readonly q = new Quaternion();
   private readonly basis = new Matrix4();
 
-  constructor(scene: Scene, private readonly phys: PhysicsWorld) {
+  constructor(scene: Scene, public phys: PhysicsWorld) {
     const make = (kind: DecalKind, cap: number) => {
       const mat = new MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: kind === 'blood' ? 0.35 : 0.95, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
       // The quad covers only the part that fits; `crop` maps it back to the matching part of the picture, then `turn` spins that.

@@ -1,14 +1,14 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, FogExp2, PCFShadowMap, PerspectiveCamera, PointLight, RenderPipeline, Scene, WebGPURenderer, type DataTexture,
+  ACESFilmicToneMapping, Color, DirectionalLight, FogExp2, PCFShadowMap, PerspectiveCamera, PointLight, RenderPipeline, Scene, WebGPURenderer, type DataTexture, type Texture,
 } from 'three/webgpu';
-import { dot, float, mix, mrt, normalView, pass, screenSize, screenUV, smoothstep, vec2, vec3, vec4 } from 'three/tsl';
+import { dot, equirectUV, float, mix, mrt, normalView, pass, screenSize, screenUV, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import type { MapDef } from '../../shared/map/schema';
+import { SUN } from './LightBaker';
 
 export type Quality = 'minimum' | 'low' | 'medium' | 'high' | 'ultra';
 export type QualitySetting = 'auto' | Exclude<Quality, 'minimum'>;
-export const SUN = { intensity: 5.2, color: [1, 0.89, 0.73] as [number, number, number] };
 
 interface Preset {
   shadow: number;
@@ -156,9 +156,13 @@ export class Stage {
     else if (median >= 9) this.calm = 0;
   }
 
-  setupLighting(map: MapDef, sky: DataTexture): void {
+  setupLighting(map: MapDef, sky: DataTexture, view: Texture | null): void {
     const { scene, sun } = this;
-    scene.background = sky;
+    if (view) {
+      const v = texture(view, equirectUV()).rgb;
+      // Undo the squeeze: stored = sqrt(c / (1 + c)).
+      scene.backgroundNode ??= v.mul(v).div(v.mul(v).oneMinus().max(0.008));
+    } else scene.background = sky;
     // The renderer runs PMREM on equirectangular environments, giving roughness-aware ambient light.
     scene.environment = sky;
     scene.environmentIntensity = 0.85;

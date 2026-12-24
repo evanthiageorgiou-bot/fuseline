@@ -20,6 +20,7 @@ export interface ServerPlayer {
   kills: number;
   deaths: number;
   ping: number;
+  level: number;
   queue: InputCmd[];
   /** Highest sequence received and highest applied. */
   received: number;
@@ -32,12 +33,16 @@ export interface ServerPlayer {
   busy: number;
   blindUntil: number;
   respawnAt: number;
+  /** Seeds bullet spread together with the command number. Redrawn after every shot when spread is hidden. */
+  spreadKey: number;
+  /** Usual distance between the server and this player's view of it, in ticks. */
+  viewLag: number;
 }
 
 export const createPlayer = (id: number, name: string, team: Team): ServerPlayer => ({
   id, name, team, brain: null, sim: createSim(), yaw: 0, pitch: 0, alive: false, hp: 0, armor: 0, helmet: false, kit: false,
-  money: ECONOMY.start, kills: 0, deaths: 0, ping: 0, queue: [], received: 0, ack: 0, budget: 4, starved: 0, buttons: 0, busy: 0,
-  blindUntil: 0, respawnAt: 0,
+  money: ECONOMY.start, kills: 0, deaths: 0, ping: 0, level: 0, queue: [], received: 0, ack: 0, budget: 4, starved: 0, buttons: 0, busy: 0,
+  blindUntil: 0, respawnAt: 0, spreadKey: id, viewLag: -1,
 });
 
 export const giveWeapon = (s: PlayerSim, id: WeaponId, gunIdx: number): void => {

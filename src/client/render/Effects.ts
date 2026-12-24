@@ -27,7 +27,7 @@ export class Effects {
   private muzzle = 0;
   private blast = 0;
 
-  constructor(private readonly stage: Stage, private readonly phys: PhysicsWorld) {
+  constructor(private readonly stage: Stage, private phys: PhysicsWorld) {
     this.particles = new Particles(stage.scene);
     this.decals = new Decals(stage.scene, phys);
     this.shells = new Shells(stage.scene, phys);
@@ -96,6 +96,11 @@ export class Effects {
     if (seconds > 0) this.smokes.push({ pos, left: seconds, age: 0, next: 0 });
   }
 
+  /** The map changed: trace marks, shells and blood against the new one. */
+  enter(phys: PhysicsWorld): void {
+    this.phys = this.decals.phys = this.shells.phys = phys;
+    this.clear();
+  }
   clear(): void {
     this.smokes = [];
     this.muzzle = this.blast = 0;

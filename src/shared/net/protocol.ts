@@ -1,6 +1,8 @@
 import type { SurfaceId } from '../config/surfaces';
 import type { WeaponId } from '../config/weapons';
+import type { MapId } from '../map/maps';
 import type { Vec3 } from '../math';
+import type { Profile } from '../progress';
 import type { HitGroup } from '../sim/hitboxes';
 import type { BombState, Phase, PlayerSim, Team } from '../types';
 
@@ -11,8 +13,13 @@ import type { BombState, Phase, PlayerSim, Team } from '../types';
 
 export type BuyItem = 'pistol' | 'smg' | 'rifle' | 'he' | 'flash' | 'smoke' | 'armor' | 'helmet' | 'kit';
 
+/** Names travel to other people's screens, so only letters, digits and a little punctuation survive. */
+export const cleanName = (raw: unknown): string => String(raw ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16) || 'Player';
+
 export type ClientMsg =
-  | { t: 'join'; v: number; name: string; team: Team }
+  | { t: 'join'; v: number; name: string; team: Team; /** Secret account code: 32 hex digits. */ code?: string }
+  /** The map named by the server's 'match' message is loaded. */
+  | { t: 'ready' }
   | { t: 'buy'; item: BuyItem }
   | { t: 'ping'; at: number; rtt: number };
 
@@ -25,6 +32,8 @@ export interface RosterEntry {
   deaths: number;
   money: number;
   ping: number;
+  /** 0 for bots. */
+  level: number;
 }
 
 export type NetSound = 'step' | 'jump' | 'land' | 'reload' | 'draw' | 'dry' | 'bounce' | 'plant' | 'defuse' | 'swing';
@@ -46,7 +55,13 @@ export type GameEvent =
   | { k: 'buy'; ok: boolean };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: number; tick: number; v: number; bots: number }
+  /** Still looking for people. `left` counts down to starting with bots. */
+  | { t: 'queue'; waiting: number; need: number; left: number; full: boolean }
+  /** A match was found: load this map, then answer 'ready'. */
+  | { t: 'match'; map: MapId }
+  /** Your own record, on joining and after every round. */
+  | { t: 'profile'; profile: Profile }
+  | { t: 'welcome'; id: number; tick: number; v: number; bots: number; /** 1 when the server keeps bullet spread to itself, so own impacts come from its events. */ hidden: number }
   | { t: 'roster'; list: RosterEntry[] }
   | { t: 'events'; tick: number; list: GameEvent[] }
   | { t: 'pong'; at: number; tickMs: number }
@@ -99,6 +114,8 @@ export interface Snapshot {
   scoreT: number;
   scoreCT: number;
   bomb: { state: BombState; x: number; y: number; z: number; progress: number };
+  /** Bit per living player id. Enemies out of view are missing from `players` but still counted here. */
+  alive: number;
   self: SelfState | null;
   players: NetPlayer[];
   projectiles: NetProjectile[];
