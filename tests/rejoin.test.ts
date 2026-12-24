@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Accounts } from '../src/server/Accounts';
-import { Lobby, type LobbyOptions } from '../src/server/Lobby';
+import { Lobby, type LobbyOptions } from '../src/game/Lobby';
 import { PROTOCOL_VERSION } from '../src/shared/constants';
 import type { ClientMsg, ServerMsg } from '../src/shared/net/protocol';
 import { initPhysics } from '../src/shared/sim/physics';

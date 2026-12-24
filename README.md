@@ -61,13 +61,25 @@ Build variables for the client:
 | Name | Meaning |
 |---|---|
 | `GAME_SERVER` | Address of a game server hosted elsewhere, such as `wss://play.example.com/ws` |
-| `STATIC_HOST` | Set to 1 for a host that only serves files. Without `GAME_SERVER`, the page then offers bots only |
+| `STATIC_HOST` | Set to 1 for a host that only serves files. Without `GAME_SERVER`, friends then play directly between their browsers and there is no public matchmaking |
+| `INTRO_SERVER` | The [PeerServer](https://github.com/peers/peerjs-server) that introduces those browsers to each other. The free public one unless set |
 
 ## Multiplayer setup
 
+**Without any server.** On the published page, **Play with friends** needs nothing else. The browser of whoever opens the lobby runs the lobby and the match, with the same code as the game server, and up to nine friends connect straight to it (WebRTC). Bots fill the empty places.
+
+```
+ Friend's browser ──┐
+ Friend's browser ──┼── direct connections ── browser that opened the lobby: lobby, rules, bots
+ Friend's browser ──┘
+        └── first hello only ── public introduction service (PeerServer) and address lookup (STUN)
+```
+
+What that costs compared with a server is under Known limitations. The introduction service is a free public one without guarantees; if it is down, new players cannot join, but running matches go on.
+
 **On one computer or a home network.** `npm run dev` is enough for two browser windows on one computer. For others on the network, run `npm run build` and `npm start`, and let them open `http://<your address>:8080`.
 
-**On the internet.** Host the page and the game server separately, or let the server do both. Either way browsers need the server behind HTTPS.
+**With your own server.** This adds public matchmaking, accounts and ratings, and nobody's computer has to run the match. Host the page and the game server separately, or let the server do both. Either way browsers need the server behind HTTPS.
 
 ```
  Browser ──https──> static host (GitHub Pages)      page, models, sounds, bot matches
@@ -112,7 +124,7 @@ The Dockerfile and this proxy setup have not been run yet: neither program was a
 
 ### Page
 
-Every push to `main` runs the tests and, if they pass, publishes the page to GitHub Pages (`.github/workflows/pages.yml`). To switch online play on there, set the repository variable `GAME_SERVER` (Settings, Secrets and variables, Actions, Variables) to `wss://play.example.com/ws` and run the workflow again. Without it the page offers bots only.
+Every push to `main` runs the tests and, if they pass, publishes the page to GitHub Pages (`.github/workflows/pages.yml`). To switch online play on there, set the repository variable `GAME_SERVER` (Settings, Secrets and variables, Actions, Variables) to `wss://play.example.com/ws` and run the workflow again. Without it the page offers bot matches and direct matches among friends.
 
 Update the server before the page. An old page gets a message asking for a reload if the two no longer understand each other.
 
@@ -153,9 +165,9 @@ Three.js still holds the scene and moves the soldiers. Both renderers sit behind
 
 **Maps.** Saltworks and Drydock, both with two bomb sites. Each is a file in `src/shared/map/` holding its blocks, lamps, spawns and bot routes.
 
-**Matchmaking.** `src/server/Lobby.ts` groups waiting players by skill rating, balances the two sides, rotates maps and fills empty places with bots.
+**Matchmaking.** `src/game/Lobby.ts` groups waiting players by skill rating, balances the two sides, rotates maps and fills empty places with bots.
 
-**Private lobbies.** Friends join with a five-character code or an invitation link, pick sides, and the leader picks the map and starts. Bots fill the rest and nobody else is let in. These matches earn no experience or rating, so friends cannot farm each other.
+**Private lobbies.** Friends join with a five-character code or an invitation link, pick sides, and the leader picks the map and starts. Bots fill the rest and nobody else is let in. These matches earn no experience or rating, so friends cannot farm each other. Without a server, `src/client/worker/lobby.worker.ts` runs this same lobby in the leader's browser, and `src/client/net/Peer.ts` holds the direct connections.
 
 **Reconnecting.** If a connection drops, a bot plays on in that place for 90 seconds, keeping its weapons, money and score. The client keeps trying for 75 seconds and returns to the same place; after a page reload, Play online does the same. The place belongs to the account code. Quitting a match with people on both sides, or not coming back, counts as a loss.
 
@@ -256,6 +268,9 @@ The whole browser used 0.9 to 1.2 GB while playing, of which Flint's own memory 
 - **Shots tell roughly where the shooter is**, to the nearest metre at any distance. Explosions, flashes, smoke clouds and the kill feed go to everyone, and dead players see what living teammates see, so they can pass it on by voice.
 - **The account code is the only key to an account.** It cannot be changed or recovered. Over plain `ws://` it can be read on the way, so use `wss://` outside your own network.
 - **No kicks, bans or reports.** Look-alike letters in names are not caught. The lobby code is part of the invitation link, so whoever sees the link can join.
+- **In matches without a server, the player who opened the lobby has to be trusted.** Their computer knows where everyone is and decides every hit, so a changed game there could cheat in any way. The others are checked as on a server. The leader also has no delay, and the match ends when they leave.
+- **In matches without a server, players can find out each other's IP address**, and the introduction service sees it as well. The menu says so.
+- Some networks, often mobile or company ones, do not allow direct connections, and there is no relay to fall back on. Direct matches have been tested between browsers on one computer, not yet between two homes.
 - Limits per address do not stop an attack from many addresses. That needs protection in front of the server.
 - Snapshots are sent whole, over TCP WebSockets. No delta compression.
 - Accounts live in one JSON file on one server. There are no friend lists, and a private lobby does not queue together for public matches.

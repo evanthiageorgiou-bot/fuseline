@@ -4,6 +4,7 @@
 //   npm run test:play -- --map=drydock     the other map
 //   npm run test:play -- --full            a whole match, about four minutes
 //   npm run test:play -- --engine=flint    with the renderer for computers without a graphics card
+//   npm run test:play -- --direct          without a game server, as on GitHub Pages: Ann's browser runs the match
 //   npm run test:play -- --shots=folder    also saves screenshots
 //
 // It starts its own game server, page server and browsers on free ports, and leaves nothing behind. Needs Chrome, Chromium,
@@ -15,13 +16,14 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createPages } from 'vite';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
 const arg = (k) => process.argv.find((a) => a === `--${k}` || a.startsWith(`--${k}=`))?.split('=')[1] ?? (process.argv.includes(`--${k}`) ? '1' : '');
 const MAP = arg('map') || 'saltworks';
 const FULL = arg('full') !== '';
 const SHOTS = arg('shots');
 const ENGINE = arg('engine');
+const DIRECT = arg('direct') !== '';
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const BROWSER = [process.env.BROWSER, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/brave-browser', '/usr/bin/microsoft-edge',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].find((p) => p && existsSync(p));
@@ -70,6 +72,28 @@ const startRelay = (from, to) => new Promise((done) => {
   }).listen(from, '127.0.0.1', done);
   closers.push(() => s.close());
 });
+
+/** Stands in for the public service that introduces browsers to each other. */
+const startIntro = (port) => {
+  const names = new Map();
+  const s = new WebSocketServer({ port, host: '127.0.0.1' });
+  s.on('connection', (ws, req) => {
+    const id = new URL(req.url, 'http://x').searchParams.get('id');
+    if (relay.down) return ws.terminate();
+    if (names.has(id)) return ws.send('{"type":"ID-TAKEN"}');
+    names.set(id, ws);
+    ws.on('close', () => names.delete(id));
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw);
+      if (m.type === 'HEARTBEAT') return;
+      const to = names.get(m.dst);
+      if (to) to.send(JSON.stringify({ ...m, src: id }));
+      else ws.send(JSON.stringify({ type: 'EXPIRE', src: m.dst, dst: id }));
+    });
+    ws.send('{"type":"OPEN"}');
+  });
+  closers.push(() => s.close());
+};
 
 /** Runs in the page: records what the server says, and plays by pressing keys. */
 const PILOT = `(async () => {
@@ -120,7 +144,7 @@ const PILOT = `(async () => {
 const openBrowser = async (name) => {
   const home = join(dir, name);
   const kid = spawn(BROWSER, ['--headless=new', '--no-first-run', '--disable-background-networking', '--mute-audio', '--ignore-gpu-blocklist', '--use-angle=' + (process.platform === 'linux' ? 'vulkan' : 'default'),
-    '--enable-features=Vulkan', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    '--enable-features=Vulkan', '--disable-features=WebRtcHideLocalIpsWithMdns', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     `--user-data-dir=${home}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
   kids.push(kid);
   const file = join(home, 'DevToolsActivePort');
@@ -189,17 +213,22 @@ const teams = (p) => p.js("return Object.fromEntries([...document.querySelectorA
 
 const main = async () => {
   const [serverPort, relayPort, pagePort] = [await freePort(), await freePort(), await freePort()];
-  const server = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], { env: { ...process.env, PORT: String(serverPort), HOST: '127.0.0.1', DATA_DIR: join(dir, 'data'), BOTS: '0', ALLOWED_ORIGINS: `http://127.0.0.1:${pagePort}` } });
   let serverLog = '';
-  kids.push(server);
-  for (const s of [server.stdout, server.stderr]) s.on('data', (d) => (serverLog += d));
-  await startRelay(relayPort, serverPort);
-  // The page and the game server are strangers to each other here, as in production.
-  process.env.GAME_SERVER = `ws://127.0.0.1:${relayPort}/ws`;
+  if (DIRECT) {
+    startIntro(relayPort);
+    Object.assign(process.env, { STATIC_HOST: '1', GAME_SERVER: '', INTRO_SERVER: `ws://127.0.0.1:${relayPort}` });
+  } else {
+    const server = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], { env: { ...process.env, PORT: String(serverPort), HOST: '127.0.0.1', DATA_DIR: join(dir, 'data'), BOTS: '0', ALLOWED_ORIGINS: `http://127.0.0.1:${pagePort}` } });
+    kids.push(server);
+    for (const s of [server.stdout, server.stderr]) s.on('data', (d) => (serverLog += d));
+    await startRelay(relayPort, serverPort);
+    // The page and the game server are strangers to each other here, as in production.
+    process.env.GAME_SERVER = `ws://127.0.0.1:${relayPort}/ws`;
+  }
   const pages = await createPages({ cacheDir: join(dir, 'vite'), logLevel: 'error', server: { port: pagePort, host: '127.0.0.1', strictPort: true, watch: null, hmr: false } });
   await pages.listen();
   closers.push(() => pages.close());
-  const url = `http://127.0.0.1:${pagePort}/?${ENGINE === 'flint' ? 'engine=flint' : 'webgl'}`;
+  const url = `http://127.0.0.1:${pagePort}/?${ENGINE === 'flint' ? 'engine=flint' : 'webgl'}${DIRECT ? '&bots=0' : ''}`;
 
   const ann = await openBrowser('Ann');
   const ben = await openBrowser('Ben');
@@ -248,7 +277,8 @@ const main = async () => {
   await wait(500);
   const before = await ben.state();
   relay.down = true;
-  bensLink.destroy();
+  if (DIRECT) await ben.js('__fuseline.game().session.transport.drop()');
+  else bensLink.destroy();
   check('Ben is told the connection was lost', await ben.until("document.querySelector('.status').textContent.includes('Connection lost')", 15));
   check('Ann sees Ben as away', await ann.until("[...__fuseline.game().session.roster.values()].some((r)=>r.name==='Ben'&&r.away)", 15));
   await ben.shot('2-dropped');
@@ -302,6 +332,13 @@ const main = async () => {
   await wait(400);
   await ben.click('Leave match');
   check('Ann sees Ben leave', await ann.until("![...__fuseline.game().session.roster.values()].some((r)=>r.name==='Ben')", 10));
+  if (DIRECT) {
+    check('Ben joins again after leaving', (await ben.go(`${url}&lobby=${code}`)) && (await ben.click('Join lobby'), await ben.until("__fuseline.game()?.session.latest", 30)));
+    await ann.js('__fuseline.input.unlock()');
+    await wait(400);
+    await ann.click('Leave match');
+    check('Ben is told when Ann, who runs the match, leaves', await ben.until("document.querySelector('.status').textContent.includes('has left, so the match is over')", 10));
+  }
   for (const p of [ann, ben]) check(`no errors or warnings in ${p.name}'s console`, p.problems.size === 0, [...p.problems].join(' | '));
   check('no faults on the server', !/fault|Error|could not/i.test(serverLog), serverLog.split('\n').slice(1).join(' ').slice(0, 300));
 };

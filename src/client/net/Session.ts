@@ -97,6 +97,8 @@ export class Session {
       this.bytesIn += d.byteLength;
       const s = decodeSnapshot(d);
       if (!s) return;
+      // Between browsers snapshots can overtake each other. A late one is old news.
+      if (this.latest && s.tick <= this.latest.tick && this.latest.tick - s.tick < 64) return;
       this.latest = s;
       this.interp.push(s, performance.now());
       this.prediction.reconcile(s.self?.sim ?? null, s.ack);

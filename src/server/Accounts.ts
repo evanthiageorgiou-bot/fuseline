@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { AccountStore } from '../game/Lobby';
 import type { Account } from '../game/Progression';
 import { newProfile, readProfile, type Profile } from '../shared/progress';
 
@@ -8,7 +9,7 @@ import { newProfile, readProfile, type Profile } from '../shared/progress';
  * Player accounts, without passwords or personal details: each browser makes up a long random code, and whoever
  * presents that code is that player. Only its hash is stored, so the file cannot be used to sign in as anyone.
  */
-export class Accounts {
+export class Accounts implements AccountStore {
   private readonly all = new Map<string, Profile>();
   private timer: NodeJS.Timeout | null = null;
 
@@ -29,6 +30,10 @@ export class Accounts {
 
   static idOf(code: string): string {
     return createHash('sha256').update(code).digest('hex');
+  }
+
+  idOf(code: string): string {
+    return Accounts.idOf(code);
   }
 
   /** A new account is only written once it has something worth keeping. */

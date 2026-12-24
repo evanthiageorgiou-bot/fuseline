@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Match } from '../src/game/Match';
 import { Progression } from '../src/game/Progression';
 import { Accounts } from '../src/server/Accounts';
-import { Lobby, type LobbyOptions } from '../src/server/Lobby';
+import { Lobby, type LobbyOptions } from '../src/game/Lobby';
 import { PROTOCOL_VERSION } from '../src/shared/constants';
 import type { ServerMsg } from '../src/shared/net/protocol';
 import { levelOf, newProfile, XP, xpFor } from '../src/shared/progress';

@@ -20,6 +20,8 @@ import { AudioEngine } from './audio/AudioEngine';
 import { CharacterView } from './characters/CharacterView';
 import { Lineup } from './characters/Lineup';
 import { InputController } from './input/InputController';
+import { GuestTransport, guestKey, HostTransport } from './net/Peer';
+import { ONLINE } from './net/server';
 import { Session } from './net/Session';
 import { SocketTransport, WorkerTransport, type Transport } from './net/Transport';
 import { Effects } from './render/Effects';
@@ -118,12 +120,13 @@ const boot = async (): Promise<void> => {
     return level.phys;
   };
 
-  const enter = async (transport: Transport, kind: CareerKind, team: Team, signal?: AbortSignal, online: { server?: string; lobby?: string; back?: boolean } = {}, back?: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+  const enter = async (transport: Transport, kind: CareerKind, team: Team, signal?: AbortSignal, online: { server?: string; code?: string; lobby?: string; back?: boolean } = {}, back?: (signal: AbortSignal) => Promise<void>): Promise<void> => {
     const { server, ...hello } = online;
     let session: Session;
     let last: Profile = loadCareer(kind, settings.name);
     const profile = (p: Profile): void => {
-      saveCareer(kind, p);
+      // Between friends' browsers nothing counts, so nothing is kept.
+      if (!online.code) saveCareer(kind, p);
       if (game) game.earned(last, p);
       last = p;
     };
@@ -160,20 +163,33 @@ const boot = async (): Promise<void> => {
     menu.show(false);
   };
   /** Tries for about a minute, which is within the time the server keeps the place. */
-  const reconnect = (url: string) => async (signal: AbortSignal): Promise<void> => {
+  const reconnect = (dial: (signal: AbortSignal) => Promise<Transport>, hello: { server?: string; code?: string; lobby?: string }) => async (signal: AbortSignal): Promise<void> => {
     const until = performance.now() + 75_000;
     for (let pause = 500; ; pause = Math.min(pause * 1.7, 6000)) {
       await new Promise((r) => setTimeout(r, pause));
       if (signal.aborted) throw new Error('');
       let transport: Transport;
       try {
-        transport = await SocketTransport.connect(url);
+        transport = await dial(signal);
       } catch {
-        if (performance.now() > until) throw new Error('Could not reach the server again. Your place in the match is gone.');
+        if (performance.now() > until) throw new Error('Could not get back in touch. Your place in the match is gone.');
         continue;
       }
-      return enter(transport, 'online', Team.None, signal, { server: url, back: true }, reconnect(url));
+      return enter(transport, 'online', Team.None, signal, { ...hello, back: true }, reconnect(dial, hello));
     }
+  };
+  /** Friends without a game server: a new lobby runs in this browser, and a code leads to a friend's. */
+  const meet = async (signal: AbortSignal, lobby: string): Promise<void> => {
+    const hello = { code: guestKey(), lobby };
+    if (!lobby) {
+      // Automated checks need a match without bots.
+      const host = await HostTransport.open(settings.difficulty, !(import.meta.env.DEV && params.get('bots') === '0'));
+      if (!signal.aborted) return enter(host, 'online', Team.None, signal, hello);
+      host.close();
+      throw new Error('');
+    }
+    const dial = (s: AbortSignal): Promise<Transport> => GuestTransport.connect(lobby, s);
+    return enter(await dial(signal), 'online', Team.None, signal, hello, reconnect(dial, hello));
   };
   const menu = new Menu(need('menu'), settings, {
     offline: async (team) => {
@@ -183,7 +199,8 @@ const boot = async (): Promise<void> => {
     },
     online: async (url, signal, lobby) => {
       audio.resume();
-      await enter(await SocketTransport.connect(url), 'online', Team.None, signal, { server: url, ...(lobby === undefined ? {} : { lobby }) }, reconnect(url));
+      if (!ONLINE) return meet(signal, lobby ?? '');
+      await enter(await SocketTransport.connect(url), 'online', Team.None, signal, { server: url, ...(lobby === undefined ? {} : { lobby }) }, reconnect(() => SocketTransport.connect(url), { server: url }));
     },
     resume: () => void input.lock(),
     leave,

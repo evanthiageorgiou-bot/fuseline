@@ -6,7 +6,7 @@ import { BotBrain } from '../src/game/bots/BotBrain';
 import { GameHost } from '../src/game/GameHost';
 import { Match } from '../src/game/Match';
 import { Accounts } from '../src/server/Accounts';
-import { Lobby } from '../src/server/Lobby';
+import { Lobby } from '../src/game/Lobby';
 import { WeaponId, WEAPONS } from '../src/shared/config/weapons';
 import { MAX_CMD_BURST, PROTOCOL_VERSION, TICK_MS } from '../src/shared/constants';
 import { dist, v3, type Vec3 } from '../src/shared/math';

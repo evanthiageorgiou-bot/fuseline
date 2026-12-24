@@ -21,8 +21,6 @@ export interface MenuActions {
   side(team: Team): void;
 }
 
-/** Set at build time in vite.config.ts. */
-
 type LobbyMsg = Extract<ServerMsg, { t: 'lobby' }>;
 type SendLobby = (m: Omit<Extract<ClientMsg, { t: 'lobby' }>, 't'>) => void;
 
@@ -97,7 +95,7 @@ export class Menu {
     this.root.classList.toggle('paused', inGame);
     this.load.hidden = true;
     this.say('');
-    this.open(inGame ? 'settings' : this.invite && ONLINE ? 'friends' : this.at === 'online' || this.at === 'friends' ? this.at : 'bots');
+    this.open(inGame ? 'settings' : this.invite ? 'friends' : this.at === 'online' || this.at === 'friends' ? this.at : 'bots');
   }
   hide(): void {
     this.root.hidden = true;
@@ -123,7 +121,7 @@ export class Menu {
     const item = (p: Page): HTMLElement => h('button', { type: 'button', ...(p === page ? { 'aria-current': 'page' } : {}), click: () => { this.say(''); this.open(p); this.nav.querySelector<HTMLElement>('[aria-current]')?.focus(); } }, PAGES[p]);
     this.nav.replaceChildren(...(this.inGame
       ? [h('button.go', { type: 'button', click: () => this.on.resume() }, 'Resume'), item('settings'), item('controls'), item('credits'), h('button', { type: 'button', click: () => this.on.leave() }, 'Leave match')]
-      : (Object.keys(PAGES) as Page[]).filter((p) => (p !== 'online' && p !== 'friends') || ONLINE).map(item)));
+      : (Object.keys(PAGES) as Page[]).filter((p) => p !== 'online' || ONLINE).map(item)));
     const playing = page === 'bots' || page === 'online' || page === 'friends';
     this.dock.hidden = !playing;
     this.page.hidden = playing;
@@ -165,14 +163,16 @@ export class Menu {
     const name = h('input', { type: 'text', maxlength: '16', autocomplete: 'off', spellcheck: 'false', value: s.name, input: () => { s.name = name.value.trim() || 'Player'; saveSettings(s); } });
     const connect = (lobby?: string): void => {
       const search = (this.search = new AbortController());
-      void this.go(() => this.on.online(this.server.trim(), search.signal, lobby), 'Connecting to the server');
+      void this.go(() => this.on.online(this.server.trim(), search.signal, lobby), ONLINE ? 'Connecting to the server' : lobby ? 'Connecting to the lobby' : 'Opening a lobby');
+      setText(this.stop, 'Cancel');
+      this.stop.hidden = ONLINE;
     };
     const key = h('input', { type: 'text', maxlength: '5', autocomplete: 'off', spellcheck: 'false', value: this.invite });
     const form = h('form', { submit: (e) => {
       e.preventDefault();
       if (page === 'bots') void this.go(() => this.on.offline(this.team), 'Starting match');
       else if (page === 'online') connect();
-      else if (key.value.trim()) connect(key.value.trim());
+      else if (key.value.trim()) connect(key.value.trim().toUpperCase());
       else key.focus();
     } }, h('label.name', {}, 'Your name', name), ...(page === 'bots' ? [this.arena(), this.skill()] : page === 'online' ? [this.address()] : [h('label.code', {}, 'Lobby code', key)]),
     h('button.start', { type: 'submit' }, page === 'bots' ? 'Start match' : page === 'online' ? 'Find a match' : 'Join lobby'),
@@ -180,7 +180,8 @@ export class Menu {
     form.classList.toggle('three', page === 'bots');
     form.classList.toggle('friends', page === 'friends');
     this.dock.replaceChildren(
-      page === 'bots' ? h('div.sides', { role: 'group', 'aria-label': 'Side' }, ...sides) : h('p.about', {}, page === 'online' ? 'The server puts you with players of about your skill and picks the side and the map. Bots fill any empty places.' : 'Open a lobby and send the link to your friends, or enter the code of one you were invited to. These matches do not change your level.'), form,
+      page === 'bots' ? h('div.sides', { role: 'group', 'aria-label': 'Side' }, ...sides) : h('p.about', {}, page === 'online' ? 'The server puts you with players of about your skill and picks the side and the map. Bots fill any empty places.'
+        : `Open a lobby and send the link to your friends, or enter the code of one you were invited to. ${ONLINE ? 'These matches do not change your level.' : 'The match runs in the browser of whoever opened the lobby, so players can see each other\'s internet address. Only play with people you trust.'}`), form,
       h('p.rules', {}, `Five a side. First to ${RULES.winScore} rounds wins.`));
   }
   /** The room where friends gather before a private match. Drawn again whenever anything in it changes. */
@@ -207,6 +208,7 @@ export class Menu {
     this.root.classList.add('reading', 'wide');
     this.page.replaceChildren(h('h2', {}, 'Lobby'), h('div.lobby', {},
       h('div.invite', {}, h('p', {}, 'Code ', h('b', {}, l.code)), copy),
+      ...(!ONLINE && me.leader ? [h('p.note', {}, 'The match runs on your computer. If you close this page, it ends for everyone.')] : []),
       h('div.teams', {}, side(Team.T), side(Team.CT)),
       h('div.launch', {}, h('label', {}, 'Map', map),
         me.leader ? h('button.start', { type: 'button', click: () => send({ start: true }) }, 'Start match') : h('p.note', {}, `Waiting for ${leader} to start.`),

@@ -1,11 +1,9 @@
-import { randomInt } from 'node:crypto';
-import { GameHost, type Connection } from '../game/GameHost';
-import type { Account } from '../game/Progression';
+import { GameHost, type Connection } from './GameHost';
+import type { Account } from './Progression';
 import { PROTOCOL_VERSION } from '../shared/constants';
 import { MAP_IDS, type MapId } from '../shared/map/maps';
 import { cleanName, type ClientMsg, type ServerMsg } from '../shared/net/protocol';
 import { enemyOf, Phase, Team } from '../shared/types';
-import { Accounts } from './Accounts';
 
 export interface LobbyOptions {
   teamSize: number;
@@ -14,6 +12,14 @@ export interface LobbyOptions {
   /** Seconds to wait for more people before starting with bots in the empty places. */
   wait: number;
   maxMatches: number;
+  /** The one private lobby there is, for a match run by a player's own browser. Everyone who connects lands in it. */
+  only?: string;
+}
+/** Where players' progress is kept. */
+export interface AccountStore {
+  /** The name an account code is filed under. */
+  idOf(code: string): string;
+  open(id: string, name: string): Account;
 }
 type State = 'new' | 'queued' | 'lobby' | 'loading' | 'playing' | 'gone';
 interface Guest {
@@ -57,6 +63,7 @@ const KEEP_MS = 90_000;
 const HELLO_MS = 15_000;
 /** Letters and digits that cannot be mistaken for each other when read out. */
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const lobbyCode = (): string => Array.from(crypto.getRandomValues(new Uint32Array(5)), (n) => CODE_CHARS[n % CODE_CHARS.length]).join('');
 /** Time allowed to load a map before the place goes to someone else. */
 const LOAD_MS = 60_000;
 /** How long those who are ready wait for the slowest. */
@@ -76,7 +83,7 @@ export class Lobby {
   private opening = false;
   private nextMap = 0;
 
-  constructor(private readonly opts: LobbyOptions, private readonly accounts: Accounts) {}
+  constructor(private readonly opts: LobbyOptions, private readonly accounts: AccountStore) {}
 
   /** For the health check. */
   get status(): { players: number; matches: number; maxMatches: number; lobbies: number; waiting: number; tickMs: number } {
@@ -189,7 +196,7 @@ export class Lobby {
     if (m.v !== PROTOCOL_VERSION) return this.drop(g, 'This client is out of date. Reload the page.');
     const name = cleanName(m.name);
     if (typeof m.code === 'string' && /^[0-9a-f]{32}$/.test(m.code)) {
-      g.accountId = Accounts.idOf(m.code);
+      g.accountId = this.accounts.idOf(m.code);
       for (const other of this.guests.values()) if (other !== g && other.accountId === g.accountId) this.drop(other, 'You joined from another window.');
       g.account = this.accounts.open(g.accountId, name);
     } else {
@@ -199,11 +206,12 @@ export class Lobby {
     const mine = g.accountId ? [...this.rooms].find((r) => r.kept.has(g.accountId)) : undefined;
     if (m.back === true && !mine) return this.drop(g, 'Your place in that match is gone. The match has ended, or you were away too long.');
     this.send(g.conn, { t: 'profile', profile: g.account.profile });
-    if (typeof m.lobby === 'string') {
+    const wanted = this.opts.only ?? m.lobby;
+    if (typeof wanted === 'string') {
       // Going to play with friends means giving up the match that was left behind, unless it is the same one.
-      if (mine && !(m.lobby && mine.lobby?.code === m.lobby.toUpperCase())) this.release(mine, g.accountId);
+      if (mine && !(wanted && mine.lobby?.code === wanted.toUpperCase())) this.release(mine, g.accountId);
       else if (mine) return this.assign(g, mine, Team.None);
-      return this.enterLobby(g, m.lobby.trim().toUpperCase());
+      return this.enterLobby(g, wanted.trim().toUpperCase());
     }
     if (mine) return this.assign(g, mine, Team.None);
     g.state = 'queued';
@@ -232,12 +240,11 @@ export class Lobby {
   private enterLobby(g: Guest, code: string): void {
     const size = this.opts.teamSize * 2;
     let l = this.lobbies.get(code);
-    if (code && !l) return this.drop(g, 'No lobby has that code. It may have closed.');
+    if (code && !l && code !== this.opts.only) return this.drop(g, 'No lobby has that code. It may have closed.');
     if (l && this.crowd(l) >= size) return this.drop(g, 'That lobby is full.');
     if (!l) {
-      let fresh: string;
-      do fresh = Array.from({ length: 5 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
-      while (this.lobbies.has(fresh));
+      let fresh = this.opts.only ?? lobbyCode();
+      while (this.lobbies.has(fresh)) fresh = lobbyCode();
       l = { code: fresh, members: new Set(), leader: g, map: MAP_IDS[0], room: null, starting: false };
       this.lobbies.set(fresh, l);
     }

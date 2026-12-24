@@ -13,7 +13,7 @@ import { MAP_IDS } from '../shared/map/maps';
 import { initPhysics } from '../shared/sim/physics';
 import { Accounts } from './Accounts';
 import { Gate } from './Gate';
-import { Lobby } from './Lobby';
+import { Lobby } from '../game/Lobby';
 
 let stopping = false;
 /** Longest wait between two rounds of the main loop, in the last 5 to 10 seconds. Above about 15 ms, matches stutter. */
